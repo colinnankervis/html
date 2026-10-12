@@ -1,0 +1,347 @@
+<?php
+declare(strict_types=1);
+
+if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === 'app.php') {
+    http_response_code(404);
+    exit;
+}
+
+const HEARTBEAT_FRESH_SECONDS = 60;
+const DB_CNF = '/etc/gamed/gameweb.cnf';
+const DUMMY_HASH = '$2y$12$/BeF0qo3QRVxU1FmHToSyOXqX5gGNBB.VSsUjnFrzAJTnJb/KYlw2';
+
+function app_session(): void
+{
+    if (session_status() !== PHP_SESSION_ACTIVE) {
+        session_name('claimant');
+        session_set_cookie_params([
+            'lifetime' => 0,
+            'path' => '/',
+            'secure' => false,
+            'httponly' => true,
+            'samesite' => 'Lax',
+        ]);
+        session_start();
+    }
+    header('Content-Type: text/html; charset=utf-8');
+    header('X-Content-Type-Options: nosniff');
+    header('X-Frame-Options: DENY');
+    header('Referrer-Policy: same-origin');
+    header('Cache-Control: no-store');
+    header('Vary: HX-Request');
+}
+
+function db(): mysqli
+{
+    static $db = null;
+    if ($db instanceof mysqli) {
+        return $db;
+    }
+    $ini = parse_ini_file(DB_CNF, true, INI_SCANNER_RAW);
+    if ($ini === false || !isset($ini['client']['user'], $ini['client']['password'], $ini['client']['socket'])) {
+        error_log('gameweb credential file is unreadable');
+        http_response_code(500);
+        exit('The panel cannot reach the database.');
+    }
+    mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
+    try {
+        $mysqli = mysqli_init();
+        $mysqli->real_connect(
+            'localhost',
+            $ini['client']['user'],
+            $ini['client']['password'],
+            'core',
+            3306,
+            $ini['client']['socket']
+        );
+        $mysqli->set_charset('utf8mb4');
+    } catch (mysqli_sql_exception $e) {
+        error_log($e->getMessage());
+        http_response_code(500);
+        exit('The panel cannot reach the database.');
+    }
+    $db = $mysqli;
+    return $db;
+}
+
+function h(?string $value): string
+{
+    return htmlspecialchars($value ?? '', ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+}
+
+function is_hx(): bool
+{
+    return isset($_SERVER['HTTP_HX_REQUEST']);
+}
+
+function hx_target(): string
+{
+    return $_SERVER['HTTP_HX_TARGET'] ?? '';
+}
+
+function csrf_token(): string
+{
+    if (empty($_SESSION['csrf']) || !is_string($_SESSION['csrf'])) {
+        $_SESSION['csrf'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['csrf'];
+}
+
+function csrf_ok(): bool
+{
+    $sent = $_POST['csrf'] ?? '';
+    if ($sent === '' && isset($_SERVER['HTTP_X_CSRF_TOKEN'])) {
+        $sent = $_SERVER['HTTP_X_CSRF_TOKEN'];
+    }
+    $have = $_SESSION['csrf'] ?? '';
+    return is_string($sent) && is_string($have) && $have !== '' && hash_equals($have, $sent);
+}
+
+function current_user(): ?array
+{
+    $id = $_SESSION['user_id'] ?? 0;
+    if (!is_int($id) && !is_string($id)) {
+        return null;
+    }
+    $id = (int) $id;
+    if ($id < 1) {
+        return null;
+    }
+    $stmt = db()->prepare('SELECT id, username, application_admin FROM core.users WHERE id = ?');
+    $stmt->bind_param('i', $id);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    if (!$row) {
+        $_SESSION = [];
+        return null;
+    }
+    return $row;
+}
+
+function require_user(): array
+{
+    $user = current_user();
+    if ($user) {
+        return $user;
+    }
+    if (is_hx()) {
+        http_response_code(200);
+        echo '<section class="card">' . login_form('Sign in again to continue.', '') . '</section>';
+        exit;
+    }
+    header('Location: /enter.php', true, 303);
+    exit;
+}
+
+function require_admin(): array
+{
+    $user = require_user();
+    if ((int) $user['application_admin'] === 1) {
+        return $user;
+    }
+    if (is_hx()) {
+        http_response_code(403);
+        echo '<h1>Admin</h1><p>The application admin role is required.</p>';
+        exit;
+    }
+    header('Location: /home.php', true, 303);
+    exit;
+}
+
+function flash(?string $message = null): string
+{
+    if ($message !== null) {
+        $_SESSION['flash'] = $message;
+        return '';
+    }
+    $text = $_SESSION['flash'] ?? '';
+    unset($_SESSION['flash']);
+    return is_string($text) ? $text : '';
+}
+
+function role_name(array $user): string
+{
+    return (int) $user['application_admin'] === 1 ? 'Application admin' : 'Account';
+}
+
+function audit(int $userId, string $username, string $target, string $action): void
+{
+    $outcome = 'ok';
+    $stmt = db()->prepare(
+        'INSERT INTO core.operator_audit (actor_user_id, actor, target, action, outcome) VALUES (?, ?, ?, ?, ?)'
+    );
+    $stmt->bind_param('issss', $userId, $username, $target, $action, $outcome);
+    $stmt->execute();
+}
+
+function username_ok(string $username): bool
+{
+    return preg_match('/^[A-Za-z0-9]{1,20}$/', $username) === 1;
+}
+
+function password_pair_error(string $password, string $confirm): string
+{
+    if ($password === '' || strlen($password) > 20 || strlen($confirm) > 20) {
+        return 'Use a password of at most 20 characters.';
+    }
+    if (!hash_equals($password, $confirm)) {
+        return 'Enter the same password in both fields.';
+    }
+    return '';
+}
+
+function ident_ok(string $name): bool
+{
+    return preg_match('/^[A-Za-z][A-Za-z0-9_]{0,31}$/', $name) === 1;
+}
+
+function database_name_ok(string $name): bool
+{
+    return ident_ok($name)
+        && !in_array($name, ['core', 'mysql', 'information_schema', 'performance_schema', 'sys'], true);
+}
+
+function stamp(string $mysqlTime): string
+{
+    $when = strtotime($mysqlTime);
+    if ($when === false) {
+        return $mysqlTime;
+    }
+    return date('j M Y, H:i', $when);
+}
+
+function login_form(string $error, string $username): string
+{
+    $notice = $error === '' ? '' : '<p class="notice">' . h($error) . '</p>';
+    return '<h2>Sign in</h2>'
+        . '<p class="context">Use your panel account.</p>'
+        . $notice
+        . '<form method="post" action="/enter.php">'
+        . '<input type="hidden" name="csrf" value="' . h(csrf_token()) . '">'
+        . '<div class="field"><label for="username">Username</label>'
+        . '<input id="username" name="username" maxlength="20" autocomplete="username" value="' . h($username) . '" required></div>'
+        . '<div class="field"><label for="password">Password</label>'
+        . '<input id="password" name="password" type="password" maxlength="20" autocomplete="current-password" required></div>'
+        . '<div class="choices"><button class="primary" type="submit">Sign in</button>'
+        . '<a href="/signup.php">Sign up</a></div>'
+        . '</form>';
+}
+
+function running_games_section(): string
+{
+    $games = [];
+    $catalogError = '';
+    try {
+        $sql = 'SELECT c.game_name, c.published_port, h.display_name
+                FROM catalog c
+                JOIN hosts h ON h.host_id = c.host_id
+                WHERE c.state = \'ready\'
+                  AND c.game_heartbeat >= (UTC_TIMESTAMP() - INTERVAL ' . HEARTBEAT_FRESH_SECONDS . ' SECOND)
+                  AND h.heartbeat >= (UTC_TIMESTAMP() - INTERVAL ' . HEARTBEAT_FRESH_SECONDS . ' SECOND)
+                ORDER BY c.game_name';
+        $result = db()->query($sql);
+        while ($row = $result->fetch_assoc()) {
+            $games[] = $row;
+        }
+    } catch (mysqli_sql_exception $e) {
+        error_log($e->getMessage());
+        $catalogError = 'The catalog could not be read.';
+    }
+    $html = '<section class="card">';
+    $html .= '<h2>Running games</h2>';
+    $html .= '<p class="context">Ready games whose heartbeats are under a minute old.</p>';
+    if ($catalogError !== '') {
+        $html .= '<p>' . h($catalogError) . '</p>';
+    } elseif ($games === []) {
+        $html .= '<p>No games are running.</p>';
+    } else {
+        $html .= '<table><thead><tr><th>Game</th><th>Host</th><th>Port</th></tr></thead><tbody>';
+        foreach ($games as $game) {
+            $port = $game['published_port'] === null ? '' : (string) $game['published_port'];
+            $html .= '<tr><td>' . h($game['game_name']) . '</td><td>' . h($game['display_name']) . '</td><td>' . h($port) . '</td></tr>';
+        }
+        $html .= '</tbody></table>';
+    }
+    $html .= '</section>';
+    return $html;
+}
+
+function theme_boot(): string
+{
+    return '<script>(function(){var theme="light";try{theme=localStorage.getItem("theme")||"light";}catch(e){}'
+        . 'if(theme!=="dark"){theme="light";}document.documentElement.setAttribute("data-theme",theme);})();</script>';
+}
+
+function theme_button(): string
+{
+    return '<button type="button" class="theme" id="theme">Dark</button>';
+}
+
+function page_scripts(bool $htmx): string
+{
+    $bind = '<script>(function(){var root=document.documentElement;var button=document.getElementById("theme");'
+        . 'if(!button){return;}function label(theme){button.textContent=theme==="dark"?"Light":"Dark";}'
+        . 'label(root.getAttribute("data-theme")||"light");button.addEventListener("click",function(){'
+        . 'var next=root.getAttribute("data-theme")==="dark"?"light":"dark";root.setAttribute("data-theme",next);'
+        . 'try{localStorage.setItem("theme",next);}catch(e){}label(next);});})();</script>';
+    if (!$htmx) {
+        return $bind;
+    }
+    return '<script src="/htmx.min.js"></script>'
+        . '<script>document.body.addEventListener("htmx:configRequest",function(event){'
+        . 'var meta=document.querySelector(\'meta[name="csrf-token"]\');'
+        . 'if(meta){event.detail.headers["X-CSRF-Token"]=meta.getAttribute("content");}});</script>'
+        . $bind;
+}
+
+function document_open(string $bodyClass, bool $csrfMeta, bool $floatingTheme = true): void
+{
+    echo '<!DOCTYPE html><html lang="en"><head><meta charset="utf-8">';
+    echo '<meta name="viewport" content="width=device-width, initial-scale=1">';
+    if ($csrfMeta) {
+        echo '<meta name="csrf-token" content="' . h(csrf_token()) . '">';
+    }
+    echo '<title>Claimant</title>';
+    echo theme_boot();
+    echo '<link rel="stylesheet" href="/front.css"></head>';
+    echo '<body class="' . h($bodyClass) . '">';
+    if ($floatingTheme) {
+        echo theme_button();
+    }
+}
+
+function document_close(bool $htmx): void
+{
+    echo page_scripts($htmx);
+    echo '</body></html>';
+}
+
+function layout_open(array $user, string $active): void
+{
+    $role = role_name($user);
+    $board = $active === 'board' ? ' aria-current="page"' : '';
+    $messages = $active === 'messages' ? ' aria-current="page"' : '';
+    $admin = $active === 'admin' ? ' aria-current="page"' : '';
+    document_open('app', true, false);
+    echo '<div class="shell"><aside class="rail">';
+    echo '<a class="wordmark" href="/home.php">Claimant</a>';
+    echo '<p class="role">' . h($role) . '</p>';
+    echo '<nav aria-label="Panel">';
+    echo '<a href="/board.php"' . $board . '>Message board</a>';
+    echo '<a href="/messages.php"' . $messages . '>Private messages</a>';
+    if ((int) $user['application_admin'] === 1) {
+        echo '<a href="/admin.php"' . $admin . '>Admin</a>';
+    }
+    echo '</nav>';
+    echo theme_button();
+    echo '<form method="post" action="/logout.php">';
+    echo '<input type="hidden" name="csrf" value="' . h(csrf_token()) . '">';
+    echo '<button type="submit">Log out</button></form>';
+    echo '</aside><div class="pane" id="pane">';
+}
+
+function layout_close(): void
+{
+    echo '</div></div>';
+    document_close(true);
+}

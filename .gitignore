@@ -1,0 +1,32 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+*.swp
+*~
+.idea/
+.vscode/
+*.sublime-*
+
+# PHP / runtime
+*.log
+error_log
+*.cache
+/vendor/
+composer.lock   # optional — keep it if you want reproducible installs
+
+# Env / secrets (never commit real credentials)
+.env
+.env.*
+!.env.example
+config.local.php
+*.pem
+*.key
+
+# MySQL dumps or temp data (keep real schema in your other repo)
+*.sql.gz
+dump*.sql
+tmp/
+uploads/        # or whatever user-generated content dir you use
+
+# Apache / server
+.htaccess.bak
