@@ -316,9 +316,24 @@ function document_close(bool $htmx): void
     echo '</body></html>';
 }
 
+function manages_players(array $user): bool
+{
+    if ((int) $user['application_admin'] === 1) {
+        return true;
+    }
+    $id = (int) $user['id'];
+    $stmt = db()->prepare(
+        'SELECT 1 FROM core.membership WHERE user_id = ? AND member_role = \'master\' LIMIT 1'
+    );
+    $stmt->bind_param('i', $id);
+    $stmt->execute();
+    return (bool) $stmt->get_result()->fetch_row();
+}
+
 function layout_open(array $user, string $active): void
 {
     $role = role_name($user);
+    $players = $active === 'players' ? ' aria-current="page"' : '';
     $board = $active === 'board' ? ' aria-current="page"' : '';
     $messages = $active === 'messages' ? ' aria-current="page"' : '';
     $admin = $active === 'admin' ? ' aria-current="page"' : '';
@@ -327,6 +342,9 @@ function layout_open(array $user, string $active): void
     echo '<a class="wordmark" href="/home.php">Claimant</a>';
     echo '<p class="role">' . h($role) . '</p>';
     echo '<nav aria-label="Panel">';
+    if (manages_players($user)) {
+        echo '<a href="/players.php"' . $players . '>Players</a>';
+    }
     echo '<a href="/board.php"' . $board . '>Message board</a>';
     echo '<a href="/messages.php"' . $messages . '>Private messages</a>';
     if ((int) $user['application_admin'] === 1) {
