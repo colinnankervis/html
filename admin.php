@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/lib/app.php';
+require __DIR__ . '/lib/control.php';
 
 app_session();
 $me = require_admin();
@@ -42,7 +43,7 @@ $users = db()->query(
 )->fetch_all(MYSQLI_ASSOC);
 
 $games = db()->query(
-    'SELECT id, game_name, database_name, config_name, state, opcode
+    'SELECT id, game_name, database_name, config_name, state, opcode, published_port
      FROM core.catalog
      ORDER BY game_name'
 )->fetch_all(MYSQLI_ASSOC);
@@ -65,7 +66,7 @@ $inner .= '<div class="field"><label for="confirm">Password again</label><input 
 $inner .= '<button class="primary" type="submit">Add user</button></form></section>';
 
 $inner .= '<section class="card"><h2>Create game</h2>';
-$inner .= '<p class="context">Records a pending catalog row. The database is created separately, and the game stays off the running list.</p>';
+$inner .= '<p class="context">Records a pending row and asks the master to bring the pair up. The game database is not created yet.</p>';
 $inner .= admin_form('create_game');
 $inner .= '<div class="field"><label for="game_name">Game name</label><input id="game_name" name="game_name" maxlength="32" required></div>';
 $inner .= '<div class="field"><label for="database_name">Database name</label><input id="database_name" name="database_name" maxlength="32"></div>';
@@ -138,19 +139,21 @@ if ($games === []) {
 $inner .= '</section>';
 
 $inner .= '<section class="card"><h2>Games</h2>';
-$inner .= '<p class="context">Start, stop, restart, and delete record a control opcode and an audit line. They leave the game state unchanged. A pending game stays off the running list.</p>';
+$inner .= '<p class="context">Each button sends one control message. Start, stop, and restart wait up to thirty seconds. Delete waits up to sixty seconds. A timeout leaves the catalog row as it is.</p>';
 if ($games === []) {
     $inner .= '<p>No games are in the catalog.</p>';
 } else {
-    $inner .= '<table><thead><tr><th>Game</th><th>Database</th><th>State</th><th>Opcode</th><th></th></tr></thead><tbody>';
+    $inner .= '<table><thead><tr><th>Game</th><th>Database</th><th>State</th><th>Port</th><th>Opcode</th><th></th></tr></thead><tbody>';
     foreach ($games as $game) {
         $id = (int) $game['id'];
         $opcode = $game['opcode'] === null || $game['opcode'] === '' ? 'none' : $game['opcode'];
+        $port = $game['published_port'] === null || $game['published_port'] === '' ? '' : (string) $game['published_port'];
         $inner .= '<tr><td>' . h($game['game_name']);
         $inner .= '<span class="meta"><a href="/game-board.php?game=' . $id . '">Board</a>';
         $inner .= ' · <a href="/game-messages.php?game=' . $id . '">Messages</a></span></td>';
         $inner .= '<td>' . h($game['database_name']) . '</td>';
         $inner .= '<td>' . h($game['state']) . '</td>';
+        $inner .= '<td>' . h($port) . '</td>';
         $inner .= '<td>' . h($opcode) . '</td><td><div class="actions">';
         $inner .= admin_button('start_game', 'Start', ['id' => $id]);
         $inner .= admin_button('stop_game', 'Stop', ['id' => $id]);
@@ -465,6 +468,7 @@ function admin_create_game(array $me): array
         );
         $stmt->bind_param('sssis', $gameName, $databaseName, $configName, $requester, $opcode);
         $stmt->execute();
+        $catalogId = (int) $db->insert_id;
         audit($requester, $me['username'], $databaseName, 'create_game');
         $db->commit();
     } catch (mysqli_sql_exception $e) {
@@ -474,7 +478,41 @@ function admin_create_game(array $me): array
         }
         throw $e;
     }
-    return admin_ok('Recorded create for ' . $databaseName . '. The game stays pending.');
+    return control_finish($catalogId, 'create', [
+        'game_name' => $gameName,
+        'database_name' => $databaseName,
+        'config_name' => $configName,
+    ]);
+}
+
+function admin_opcode_refusal(string $opcode, string $state): string
+{
+    $ok = match ($opcode) {
+        'start' => $state === 'stopped',
+        'stop', 'restart' => $state === 'ready',
+        'delete' => in_array($state, ['ready', 'stopped', 'failed', 'destroy-requested'], true),
+        default => false,
+    };
+    if ($ok) {
+        return '';
+    }
+    return match ($opcode) {
+        'start' => 'Start runs when the game is stopped.',
+        'stop' => 'Stop runs when the game is ready.',
+        'restart' => 'Restart runs when the game is ready.',
+        'delete' => 'Delete runs when the game is ready, stopped, or failed.',
+        default => 'That action is not available.',
+    };
+}
+
+function admin_opcode_sql(string $opcode): string
+{
+    return match ($opcode) {
+        'start' => "UPDATE core.catalog SET opcode = ? WHERE id = ? AND opcode IS NULL AND state = 'stopped'",
+        'stop', 'restart' => "UPDATE core.catalog SET opcode = ? WHERE id = ? AND opcode IS NULL AND state = 'ready'",
+        'delete' => "UPDATE core.catalog SET opcode = ? WHERE id = ? AND opcode IS NULL AND state IN ('ready', 'stopped', 'failed', 'destroy-requested')",
+        default => 'UPDATE core.catalog SET opcode = ? WHERE id = ? AND opcode IS NULL AND 1 = 0',
+    };
 }
 
 function admin_opcode(array $me, string $action): array
@@ -491,19 +529,30 @@ function admin_opcode(array $me, string $action): array
         return admin_fail('That game is not in the catalog.');
     }
     $id = (int) $id;
-    $stmt = db()->prepare('SELECT id, database_name, state FROM core.catalog WHERE id = ?');
+    $stmt = db()->prepare('SELECT id, database_name, state, opcode FROM core.catalog WHERE id = ?');
     $stmt->bind_param('i', $id);
     $stmt->execute();
     $game = $stmt->get_result()->fetch_assoc();
     if (!$game) {
         return admin_fail('That game is not in the catalog.');
     }
+    if ($game['opcode'] !== null && $game['opcode'] !== '') {
+        return admin_fail('A request is already recorded for this game.');
+    }
+    $refusal = admin_opcode_refusal($opcode, (string) $game['state']);
+    if ($refusal !== '') {
+        return admin_fail($refusal);
+    }
     $db = db();
     $db->begin_transaction();
-    $stmt = $db->prepare('UPDATE core.catalog SET opcode = ? WHERE id = ?');
+    $stmt = $db->prepare(admin_opcode_sql($opcode));
     $stmt->bind_param('si', $opcode, $id);
     $stmt->execute();
+    if ($stmt->affected_rows !== 1) {
+        $db->rollback();
+        return admin_fail('That game changed. Look at the row and try again.');
+    }
     audit((int) $me['id'], $me['username'], $game['database_name'], $action);
     $db->commit();
-    return admin_ok('Recorded ' . $opcode . ' for ' . $game['database_name'] . '.');
+    return control_finish($id, $opcode, []);
 }

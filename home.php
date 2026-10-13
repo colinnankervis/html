@@ -11,7 +11,7 @@ layout_open($me, 'home');
 echo '<h1>' . h($role) . '</h1>';
 echo '<p class="context">Signed in as ' . h($me['username']) . '.</p>';
 if ((int) $me['application_admin'] === 1) {
-    echo '<p class="copy">You can add and delete users, grant roles, and request games from Admin. Start, stop, and restart record a catalog opcode and wait for a daemon.</p>';
+    echo '<p class="copy">You can add and delete users, grant roles, and request games from Admin. Start, stop, and restart ask the master and wait for the catalog.</p>';
 } else {
     echo '<p class="copy">Your account is signed in. Game membership is read when you join a game.</p>';
 }
