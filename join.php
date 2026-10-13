@@ -1,0 +1,143 @@
+<?php
+declare(strict_types=1);
+
+require __DIR__ . '/lib/app.php';
+require __DIR__ . '/lib/forum.php';
+
+const JOIN_TOPOLOGY = '/etc/gamed/topology.conf';
+
+function join_text(int $status, string $line): void
+{
+    http_response_code($status);
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo $line, "\n";
+    exit;
+}
+
+function join_bind_address(): ?string
+{
+    $text = file_get_contents(JOIN_TOPOLOGY);
+    if ($text === false) {
+        error_log('topology file is unreadable');
+        return null;
+    }
+    $bind = '';
+    foreach (preg_split("/\r\n|\n|\r/", $text) as $line) {
+        $line = trim($line);
+        if ($line === '' || str_starts_with($line, '#') || !str_contains($line, '=')) {
+            continue;
+        }
+        [$key, $value] = explode('=', $line, 2);
+        if ($key === 'bind_address') {
+            $bind = $value;
+        }
+    }
+    if ($bind === '' || preg_match('/^[A-Za-z0-9._:-]+$/', $bind) !== 1) {
+        error_log('topology bind_address is missing');
+        return null;
+    }
+    return $bind;
+}
+
+if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
+    http_response_code(405);
+    header('Allow: POST');
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Cache-Control: no-store');
+    exit;
+}
+
+$type = strtolower(trim(explode(';', (string) ($_SERVER['CONTENT_TYPE'] ?? ''), 2)[0]));
+$username = $_POST['username'] ?? null;
+$password = $_POST['password'] ?? null;
+$catalogRaw = $_POST['catalog_id'] ?? null;
+$usernameOk = is_string($username) && preg_match('/^[A-Za-z0-9]{1,20}$/', $username) === 1;
+$passwordOk = is_string($password) && $password !== '' && strlen($password) <= 20;
+$catalogOk = is_string($catalogRaw) && preg_match('/^[1-9][0-9]{0,18}$/', $catalogRaw) === 1;
+if ($type !== 'application/x-www-form-urlencoded' || !$usernameOk || !$passwordOk || !$catalogOk) {
+    join_text(400, 'bad request');
+}
+$catalogId = (int) $catalogRaw;
+if ((string) $catalogId !== $catalogRaw) {
+    join_text(400, 'bad request');
+}
+
+try {
+    $db = db();
+    $stmt = $db->prepare('SELECT id, password_hash FROM core.users WHERE username = ?');
+    $stmt->bind_param('s', $username);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $hash = $row['password_hash'] ?? DUMMY_HASH;
+    $ok = password_verify($password, $hash) && $row;
+    if (!$ok) {
+        join_text(403, 'denied');
+    }
+    $userId = (int) $row['id'];
+
+    $stmt = $db->prepare('SELECT 1 FROM core.membership WHERE user_id = ? AND catalog_id = ?');
+    $stmt->bind_param('ii', $userId, $catalogId);
+    $stmt->execute();
+    if (!$stmt->get_result()->fetch_assoc()) {
+        join_text(403, 'denied');
+    }
+
+    $stmt = $db->prepare(
+        'SELECT database_name, state, opcode, published_port FROM core.catalog WHERE id = ?'
+    );
+    $stmt->bind_param('i', $catalogId);
+    $stmt->execute();
+    $game = $stmt->get_result()->fetch_assoc();
+    $port = $game['published_port'] ?? null;
+    $portN = $port === null ? 0 : (int) $port;
+    $ready = $game
+        && $game['state'] === 'ready'
+        && $game['opcode'] === null
+        && $port !== null
+        && $portN >= 1
+        && $portN <= 65535;
+    if (!$ready) {
+        join_text(403, 'denied');
+    }
+
+    $database = (string) $game['database_name'];
+    if (!database_name_ok($database)) {
+        error_log('join catalog database name refused');
+        join_text(500, 'The panel cannot reach the database.');
+    }
+    $bind = join_bind_address();
+    if ($bind === null) {
+        join_text(500, 'The panel cannot reach the database.');
+    }
+
+    $raw = random_bytes(32);
+    // The table stores SHA-256. The response line is bin2hex of the raw key.
+    $keyHash = hash('sha256', $raw, false);
+    $nonExpiring = 0;
+    $sql = 'INSERT INTO ' . forum_qual($database)
+        . '.active_player (user_id, key_hash, expires_at, non_expiring) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL 24 HOUR, ?)';
+    $db->begin_transaction();
+    try {
+        $stmt = $db->prepare($sql);
+        $stmt->bind_param('isi', $userId, $keyHash, $nonExpiring);
+        $stmt->execute();
+        audit($userId, $username, (string) $catalogId, 'join');
+        $db->commit();
+    } catch (Throwable $e) {
+        $db->rollback();
+        throw $e;
+    }
+
+    http_response_code(200);
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Cache-Control: no-store');
+    echo 'key ', bin2hex($raw), "\n";
+    echo 'host ', $bind, "\n";
+    echo 'port ', $portN, "\n";
+} catch (Throwable $e) {
+    error_log($e->getMessage());
+    if (!headers_sent()) {
+        join_text(500, 'The panel cannot reach the database.');
+    }
+}
