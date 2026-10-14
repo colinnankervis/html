@@ -1,0 +1,253 @@
+<?php
+declare(strict_types=1);
+
+require __DIR__ . '/lib/app.php';
+require __DIR__ . '/lib/forum.php';
+
+const LOG_ROWS = 200;
+
+app_session();
+$me = require_admin();
+
+$games = db()->query(
+    'SELECT id, game_name, database_name FROM core.catalog ORDER BY game_name'
+)->fetch_all(MYSQLI_ASSOC);
+
+$gameId = filter_input(INPUT_GET, 'game', FILTER_VALIDATE_INT);
+$selected = null;
+if ($gameId !== false && $gameId !== null && $gameId >= 1) {
+    foreach ($games as $game) {
+        if ((int) $game['id'] === (int) $gameId) {
+            $selected = $game;
+            break;
+        }
+    }
+}
+
+$inner = '<h1>Logs</h1>';
+$inner .= '<p class="context">Signed in as ' . h($me['username']) . '. Operator audit is shown first.</p>';
+$inner .= logs_audit_card();
+$inner .= logs_picker($games, $selected);
+$inner .= logs_game_pane($selected);
+
+if (is_hx()) {
+    echo $inner;
+    exit;
+}
+
+layout_open($me, 'logs');
+echo $inner;
+layout_close();
+
+function logs_audit_card(): string
+{
+    $html = '<section class="card"><h2>Operator audit</h2>';
+    try {
+        $rows = db()->query(
+            'SELECT actor, target, action, outcome, created_at
+             FROM core.operator_audit
+             ORDER BY id DESC
+             LIMIT ' . LOG_ROWS
+        )->fetch_all(MYSQLI_ASSOC);
+    } catch (mysqli_sql_exception $e) {
+        error_log($e->getMessage());
+        return $html . '<p>The operator audit could not be read.</p></section>';
+    }
+    if ($rows === []) {
+        return $html . '<p>No audit rows.</p></section>';
+    }
+    $html .= '<div class="scroller"><table><thead><tr>';
+    $html .= '<th>When</th><th>Actor</th><th>Action</th><th>Target</th><th>Outcome</th>';
+    $html .= '</tr></thead><tbody>';
+    foreach ($rows as $row) {
+        $html .= '<tr><td>' . h(stamp((string) $row['created_at'])) . '</td>';
+        $html .= '<td>' . h((string) $row['actor']) . '</td>';
+        $html .= '<td>' . h((string) $row['action']) . '</td>';
+        $html .= '<td>' . h((string) $row['target']) . '</td>';
+        $html .= '<td>' . h((string) $row['outcome']) . '</td></tr>';
+    }
+    $html .= '</tbody></table></div></section>';
+    return $html;
+}
+
+function logs_picker(array $games, ?array $selected): string
+{
+    $current = $selected === null ? 0 : (int) $selected['id'];
+    $html = '<form method="get" action="/logs.php" hx-get="/logs.php" hx-trigger="change" hx-target="#game-logs" hx-select="#game-logs" hx-swap="outerHTML">';
+    $html .= '<div class="field"><label for="log_game">Game</label>';
+    $html .= '<select id="log_game" name="game">';
+    $html .= '<option value="">Choose a game</option>';
+    foreach ($games as $game) {
+        $id = (int) $game['id'];
+        $picked = $id === $current ? ' selected' : '';
+        $html .= '<option value="' . $id . '"' . $picked . '>' . h((string) $game['game_name']) . '</option>';
+    }
+    $html .= '</select></div>';
+    $html .= '<button type="submit">Show logs</button></form>';
+    return $html;
+}
+
+function logs_game_pane(?array $selected): string
+{
+    if ($selected === null) {
+        return '<div id="game-logs" class="bento"><section class="card"><h2>Game logs</h2><p>Choose a game.</p></section></div>';
+    }
+    $name = (string) $selected['game_name'];
+    $database = (string) $selected['database_name'];
+    $html = '<div id="game-logs">';
+    $html .= '<h2>' . h($name) . '</h2>';
+    $html .= '<div class="bento">';
+    $html .= logs_card('Active players', logs_players($database));
+    $html .= logs_card('Agent log', logs_agent($database));
+    $html .= logs_card('Communication log', logs_communication($database));
+    $html .= logs_card('Simulation log', logs_simulation($database));
+    $html .= '</div></div>';
+    return $html;
+}
+
+function logs_card(string $title, string $body): string
+{
+    return '<section class="card"><h2>' . h($title) . '</h2>' . $body . '</section>';
+}
+
+function logs_qual(string $database): ?string
+{
+    if (!database_name_ok($database)) {
+        return null;
+    }
+    return forum_qual($database);
+}
+
+function logs_rows(string $database, string $sql): array|string
+{
+    $qual = logs_qual($database);
+    if ($qual === null) {
+        return 'That database name is not available.';
+    }
+    try {
+        return db()->query(str_replace('__DB__', $qual, $sql))->fetch_all(MYSQLI_ASSOC);
+    } catch (mysqli_sql_exception $e) {
+        error_log($e->getMessage());
+        return 'This log is not available.';
+    }
+}
+
+function logs_table(array|string $rows, array $columns): string
+{
+    if (is_string($rows)) {
+        return '<p>' . h($rows) . '</p>';
+    }
+    if ($rows === []) {
+        return '<p>No rows.</p>';
+    }
+    $html = '<div class="scroller"><table><thead><tr>';
+    foreach ($columns as $label) {
+        $html .= '<th>' . h($label) . '</th>';
+    }
+    $html .= '</tr></thead><tbody>';
+    foreach ($rows as $row) {
+        $html .= '<tr>';
+        foreach (array_keys($columns) as $key) {
+            $html .= '<td>' . h((string) ($row[$key] ?? '')) . '</td>';
+        }
+        $html .= '</tr>';
+    }
+    $html .= '</tbody></table></div>';
+    return $html;
+}
+
+function logs_players(string $database): string
+{
+    // key_hash is not selected. The column grant does not include it.
+    $rows = logs_rows(
+        $database,
+        'SELECT p.id, p.user_id, u.username, p.expires_at, p.non_expiring, p.created_at
+         FROM __DB__.active_player p
+         LEFT JOIN core.users u ON u.id = p.user_id
+         ORDER BY p.id DESC
+         LIMIT ' . LOG_ROWS
+    );
+    if (is_array($rows)) {
+        foreach ($rows as $i => $row) {
+            $rows[$i]['who'] = $row['username'] !== null && $row['username'] !== ''
+                ? (string) $row['username']
+                : (string) $row['user_id'];
+            $rows[$i]['expires'] = $row['expires_at'] === null ? '' : stamp((string) $row['expires_at']);
+            $rows[$i]['keeps'] = (int) $row['non_expiring'] === 1 ? 'Yes' : 'No';
+            $rows[$i]['when'] = stamp((string) $row['created_at']);
+        }
+    }
+    return logs_table($rows, [
+        'who' => 'User',
+        'expires' => 'Expires',
+        'keeps' => 'Non-expiring',
+        'when' => 'Started',
+    ]);
+}
+
+function logs_agent(string $database): string
+{
+    $rows = logs_rows(
+        $database,
+        'SELECT agent_id, task, created_at
+         FROM __DB__.agent_log
+         ORDER BY id DESC
+         LIMIT ' . LOG_ROWS
+    );
+    if (is_array($rows)) {
+        foreach ($rows as $i => $row) {
+            $rows[$i]['agent'] = $row['agent_id'] === null ? '' : (string) $row['agent_id'];
+            $rows[$i]['when'] = stamp((string) $row['created_at']);
+        }
+    }
+    return logs_table($rows, [
+        'when' => 'When',
+        'agent' => 'Agent',
+        'task' => 'Task',
+    ]);
+}
+
+function logs_communication(string $database): string
+{
+    $rows = logs_rows(
+        $database,
+        'SELECT l.event_kind, l.user_id, u.username, l.created_at
+         FROM __DB__.communication_log l
+         LEFT JOIN core.users u ON u.id = l.user_id
+         ORDER BY l.id DESC
+         LIMIT ' . LOG_ROWS
+    );
+    if (is_array($rows)) {
+        foreach ($rows as $i => $row) {
+            $rows[$i]['who'] = $row['username'] !== null && $row['username'] !== ''
+                ? (string) $row['username']
+                : ($row['user_id'] === null ? '' : (string) $row['user_id']);
+            $rows[$i]['when'] = stamp((string) $row['created_at']);
+        }
+    }
+    return logs_table($rows, [
+        'when' => 'When',
+        'event_kind' => 'Kind',
+        'who' => 'User',
+    ]);
+}
+
+function logs_simulation(string $database): string
+{
+    $rows = logs_rows(
+        $database,
+        'SELECT event_kind, created_at
+         FROM __DB__.simulation_log
+         ORDER BY id DESC
+         LIMIT ' . LOG_ROWS
+    );
+    if (is_array($rows)) {
+        foreach ($rows as $i => $row) {
+            $rows[$i]['when'] = stamp((string) $row['created_at']);
+        }
+    }
+    return logs_table($rows, [
+        'when' => 'When',
+        'event_kind' => 'Kind',
+    ]);
+}

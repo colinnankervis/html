@@ -336,6 +336,7 @@ function layout_open(array $user, string $active): void
     $players = $active === 'players' ? ' aria-current="page"' : '';
     $board = $active === 'board' ? ' aria-current="page"' : '';
     $messages = $active === 'messages' ? ' aria-current="page"' : '';
+    $logs = $active === 'logs' ? ' aria-current="page"' : '';
     $admin = $active === 'admin' ? ' aria-current="page"' : '';
     document_open('app', true, false);
     echo '<div class="shell"><aside class="rail">';
@@ -348,6 +349,7 @@ function layout_open(array $user, string $active): void
     echo '<a href="/board.php"' . $board . '>Message board</a>';
     echo '<a href="/messages.php"' . $messages . '>Private messages</a>';
     if ((int) $user['application_admin'] === 1) {
+        echo '<a href="/logs.php"' . $logs . '>Logs</a>';
         echo '<a href="/admin.php"' . $admin . '>Admin</a>';
     }
     echo '</nav>';

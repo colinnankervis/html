@@ -11,7 +11,7 @@ layout_open($me, 'home');
 echo '<h1>' . h($role) . '</h1>';
 echo '<p class="context">Signed in as ' . h($me['username']) . '.</p>';
 if ((int) $me['application_admin'] === 1) {
-    echo '<p class="copy">You can add and delete users, grant roles, and request games from Admin. Players adds an account to a game. Start, stop, and restart ask the master and wait for the catalog.</p>';
+    echo '<p class="copy">You can add and delete users, grant roles, and request games from Admin. Logs shows the operator audit and a game\'s logs. Players adds an account to a game. Start, stop, and restart ask the master and wait for the catalog.</p>';
 } elseif (manages_players($me)) {
     echo '<p class="copy">Players adds an account to a game you master.</p>';
 } else {
