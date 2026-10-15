@@ -113,15 +113,35 @@ try {
 
     $raw = random_bytes(32);
     // The table stores SHA-256. The response line is bin2hex of the raw key.
+    // One row per user_id. expires_at is a 24-hour safety net.
+    // ON DUPLICATE KEY UPDATE needs SELECT on key_hash. This account's
+    // column select omits that column, so a duplicate user_id is an update.
     $keyHash = hash('sha256', $raw, false);
-    $nonExpiring = 0;
-    $sql = 'INSERT INTO ' . forum_qual($database)
-        . '.active_player (user_id, key_hash, expires_at, non_expiring) VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL 24 HOUR, ?)';
+    $table = forum_qual($database) . '.active_player';
+    $insert = 'INSERT INTO ' . $table
+        . ' (user_id, key_hash, expires_at, non_expiring)'
+        . ' VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL 24 HOUR, 0)';
+    $update = 'UPDATE ' . $table
+        . ' SET key_hash = ?, expires_at = UTC_TIMESTAMP() + INTERVAL 24 HOUR,'
+        . ' non_expiring = 0, created_at = CURRENT_TIMESTAMP'
+        . ' WHERE user_id = ?';
     $db->begin_transaction();
     try {
-        $stmt = $db->prepare($sql);
-        $stmt->bind_param('isi', $userId, $keyHash, $nonExpiring);
-        $stmt->execute();
+        try {
+            $stmt = $db->prepare($insert);
+            $stmt->bind_param('is', $userId, $keyHash);
+            $stmt->execute();
+        } catch (mysqli_sql_exception $e) {
+            if ((int) $e->getCode() !== 1062) {
+                throw $e;
+            }
+            $stmt = $db->prepare($update);
+            $stmt->bind_param('si', $keyHash, $userId);
+            $stmt->execute();
+            if ($stmt->affected_rows < 1) {
+                throw new RuntimeException('active player row was not updated');
+            }
+        }
         audit($userId, $username, (string) $catalogId, 'join');
         $db->commit();
     } catch (Throwable $e) {
