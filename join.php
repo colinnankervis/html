@@ -113,16 +113,18 @@ try {
 
     $raw = random_bytes(32);
     // The table stores SHA-256. The response line is bin2hex of the raw key.
-    // One row per user_id. expires_at is a 24-hour safety net.
+    // One row per user_id. 600 seconds matches COMM_IDLE_SEC in the
+    // communication daemon. A heartbeat refreshes the same window.
     // ON DUPLICATE KEY UPDATE needs SELECT on key_hash. This account's
     // column select omits that column, so a duplicate user_id is an update.
+    $keySeconds = 600;
     $keyHash = hash('sha256', $raw, false);
     $table = forum_qual($database) . '.active_player';
     $insert = 'INSERT INTO ' . $table
         . ' (user_id, key_hash, expires_at, non_expiring)'
-        . ' VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL 24 HOUR, 0)';
+        . ' VALUES (?, ?, UTC_TIMESTAMP() + INTERVAL ' . $keySeconds . ' SECOND, 0)';
     $update = 'UPDATE ' . $table
-        . ' SET key_hash = ?, expires_at = UTC_TIMESTAMP() + INTERVAL 24 HOUR,'
+        . ' SET key_hash = ?, expires_at = UTC_TIMESTAMP() + INTERVAL ' . $keySeconds . ' SECOND,'
         . ' non_expiring = 0, created_at = CURRENT_TIMESTAMP'
         . ' WHERE user_id = ?';
     $db->begin_transaction();

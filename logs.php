@@ -236,18 +236,27 @@ function logs_simulation(string $database): string
 {
     $rows = logs_rows(
         $database,
-        'SELECT event_kind, created_at
-         FROM __DB__.simulation_log
-         ORDER BY id DESC
+        'SELECT l.event_kind, l.actor_user_id, u.username, l.action, l.target, l.outcome, l.created_at
+         FROM __DB__.simulation_log l
+         LEFT JOIN core.users u ON u.id = l.actor_user_id
+         ORDER BY l.id DESC
          LIMIT ' . LOG_ROWS
     );
     if (is_array($rows)) {
         foreach ($rows as $i => $row) {
+            $rows[$i]['who'] = $row['username'] !== null && $row['username'] !== ''
+                ? (string) $row['username']
+                : ($row['actor_user_id'] === null ? '' : (string) $row['actor_user_id']);
+            $rows[$i]['target'] = $row['target'] === null ? '' : (string) $row['target'];
             $rows[$i]['when'] = stamp((string) $row['created_at']);
         }
     }
     return logs_table($rows, [
         'when' => 'When',
+        'who' => 'Actor',
+        'action' => 'Action',
+        'target' => 'Target',
+        'outcome' => 'Outcome',
         'event_kind' => 'Kind',
     ]);
 }
