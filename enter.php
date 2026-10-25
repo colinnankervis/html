@@ -58,6 +58,5 @@ echo '<p class="context">The lab panel.</p>';
 echo '<section class="card">';
 echo login_form($error, $username);
 echo '</section>';
-echo running_games_section();
 echo '</main>';
 document_close(false);

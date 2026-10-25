@@ -95,14 +95,26 @@ a:hover { text-decoration: underline; }
 }
 
 .splash-page {
-  display: grid;
-  place-items: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
   padding: 24px;
+}
+
+.splash-column {
+  width: min(960px, 100%);
+  max-width: 960px;
+}
+
+.splash-column .card {
+  width: 100%;
+  margin-top: 12px;
 }
 
 a.splash {
   display: block;
-  width: min(960px, 100%);
+  width: 100%;
+  max-width: 100%;
 }
 
 a.splash img {

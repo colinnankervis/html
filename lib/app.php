@@ -228,12 +228,31 @@ function login_form(string $error, string $username): string
         . '</form>';
 }
 
+function running_player_count(string $database): ?int
+{
+    if (!database_name_ok($database)) {
+        return null;
+    }
+    try {
+        $row = db()->query(
+            'SELECT COUNT(id) AS players FROM `' . $database . '`.active_player'
+        )->fetch_assoc();
+    } catch (mysqli_sql_exception $e) {
+        error_log($e->getMessage());
+        return null;
+    }
+    if ($row === null || $row['players'] === null) {
+        return null;
+    }
+    return (int) $row['players'];
+}
+
 function running_games_section(): string
 {
     $games = [];
     $catalogError = '';
     try {
-        $sql = 'SELECT c.game_name, c.published_port, h.display_name
+        $sql = 'SELECT c.game_name, c.database_name, h.address
                 FROM catalog c
                 JOIN hosts h ON h.host_id = c.host_id
                 WHERE c.state = \'ready\'
@@ -242,6 +261,8 @@ function running_games_section(): string
                 ORDER BY c.game_name';
         $result = db()->query($sql);
         while ($row = $result->fetch_assoc()) {
+            $count = running_player_count((string) $row['database_name']);
+            $row['players'] = $count === null ? '' : (string) $count;
             $games[] = $row;
         }
     } catch (mysqli_sql_exception $e) {
@@ -256,10 +277,11 @@ function running_games_section(): string
     } elseif ($games === []) {
         $html .= '<p>No games are running.</p>';
     } else {
-        $html .= '<table><thead><tr><th>Game</th><th>Host</th><th>Port</th></tr></thead><tbody>';
+        $html .= '<table><thead><tr><th>Host</th><th>Game</th><th>Players</th></tr></thead><tbody>';
         foreach ($games as $game) {
-            $port = $game['published_port'] === null ? '' : (string) $game['published_port'];
-            $html .= '<tr><td>' . h($game['game_name']) . '</td><td>' . h($game['display_name']) . '</td><td>' . h($port) . '</td></tr>';
+            $html .= '<tr><td>' . h((string) $game['address'])
+                . '</td><td>' . h((string) $game['game_name'])
+                . '</td><td>' . h((string) $game['players']) . '</td></tr>';
         }
         $html .= '</tbody></table>';
     }

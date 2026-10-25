@@ -71,6 +71,5 @@ echo '<input id="confirm" name="confirm" type="password" maxlength="20" autocomp
 echo '<div class="choices"><button class="primary" type="submit">Create account</button>';
 echo '<a href="/enter.php">Sign in</a></div>';
 echo '</form></section>';
-echo running_games_section();
 echo '</main>';
 document_close(false);
