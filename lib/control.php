@@ -3,7 +3,7 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/app.php';
 
-const CONTROL_TOPOLOGY = '/etc/gamed/topology.conf';
+const CONTROL_TOPOLOGY = '/etc/gamed/master.conf';
 const CONTROL_MAGIC = 0x314c5443;
 const CONTROL_VERSION = 1;
 const CONTROL_NAME_MAX = 32;

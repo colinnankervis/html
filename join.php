@@ -4,7 +4,7 @@ declare(strict_types=1);
 require __DIR__ . '/lib/app.php';
 require __DIR__ . '/lib/forum.php';
 
-const JOIN_TOPOLOGY = '/etc/gamed/topology.conf';
+const JOIN_TOPOLOGY = '/etc/gamed/master.conf';
 
 function join_text(int $status, string $line): void
 {
@@ -19,7 +19,7 @@ function join_bind_address(): ?string
 {
     $text = file_get_contents(JOIN_TOPOLOGY);
     if ($text === false) {
-        error_log('topology file is unreadable');
+        error_log('master.conf is unreadable');
         return null;
     }
     $bind = '';
@@ -34,7 +34,7 @@ function join_bind_address(): ?string
         }
     }
     if ($bind === '' || preg_match('/^[A-Za-z0-9._:-]+$/', $bind) !== 1) {
-        error_log('topology bind_address is missing');
+        error_log('master.conf bind_address is missing');
         return null;
     }
     return $bind;
