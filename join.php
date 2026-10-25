@@ -4,8 +4,6 @@ declare(strict_types=1);
 require __DIR__ . '/lib/app.php';
 require __DIR__ . '/lib/forum.php';
 
-const JOIN_TOPOLOGY = '/etc/gamed/master.conf';
-
 function join_text(int $status, string $line): void
 {
     http_response_code($status);
@@ -17,7 +15,7 @@ function join_text(int $status, string $line): void
 
 function join_bind_address(): ?string
 {
-    $text = file_get_contents(JOIN_TOPOLOGY);
+    $text = file_get_contents(MASTER_CONF);
     if ($text === false) {
         error_log('master.conf is unreadable');
         return null;

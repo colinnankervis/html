@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 require_once __DIR__ . '/app.php';
 
-const CONTROL_TOPOLOGY = '/etc/gamed/master.conf';
 const CONTROL_MAGIC = 0x314c5443;
 const CONTROL_VERSION = 1;
 const CONTROL_NAME_MAX = 32;
@@ -40,7 +39,7 @@ function control_pad32(string $value): string
 
 function control_topology(): array
 {
-    $text = file_get_contents(CONTROL_TOPOLOGY);
+    $text = file_get_contents(MASTER_CONF);
     if ($text === false) {
         return [];
     }
