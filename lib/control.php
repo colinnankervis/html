@@ -7,7 +7,7 @@ const CONTROL_MAGIC = 0x314c5443;
 const CONTROL_VERSION = 1;
 const CONTROL_NAME_MAX = 32;
 const CONTROL_KEY_BYTES = 32;
-const CONTROL_PAYLOAD_BYTES = 176;
+const CONTROL_PAYLOAD_BYTES = 184;
 
 function control_le16(int $n): string
 {
@@ -76,6 +76,8 @@ function control_opcode(string $name): int
         'stop' => 3,
         'restart' => 4,
         'delete' => 5,
+        'create-agent' => 6,
+        'delete-agent' => 7,
         default => 0,
     };
 }
@@ -86,9 +88,11 @@ function control_send(int $catalogId, string $opcode, array $names): ?string
     $type = control_opcode($opcode);
     $topology = control_topology();
     $key = control_key();
+    $user = current_user();
+    $actor = $user ? (int) $user['id'] : 0;
     $host = $topology['bind_address'] ?? '';
     $port = (int) ($topology['control_port'] ?? 0);
-    if ($type === 0 || $key === null || $host === '' || $port < 1) {
+    if ($type === 0 || $key === null || $actor < 1 || $host === '' || $port < 1) {
         return 'The control channel is not configured. The catalog row was left unchanged.';
     }
     $game = '';
@@ -100,6 +104,8 @@ function control_send(int $catalogId, string $opcode, array $names): ?string
         $database = (string) ($names['database_name'] ?? '');
         $config = (string) ($names['config_name'] ?? '');
         $hostId = (string) ($topology['host_id'] ?? '');
+    } elseif ($opcode === 'create-agent' || $opcode === 'delete-agent') {
+        $config = (string) ($names['agent_name'] ?? '');
     }
     $payload = control_le64($catalogId)
         . control_le16(strlen($game))
@@ -110,7 +116,8 @@ function control_send(int $catalogId, string $opcode, array $names): ?string
         . control_pad32($database)
         . control_pad32($config)
         . control_pad32($hostId)
-        . $key;
+        . $key
+        . control_le64($actor);
     if (strlen($payload) !== CONTROL_PAYLOAD_BYTES) {
         return 'The control message could not be built. The catalog row was left unchanged.';
     }
