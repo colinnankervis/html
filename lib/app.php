@@ -39,7 +39,32 @@ function db(): mysqli
         return $db;
     }
     $ini = parse_ini_file(DB_CNF, true, INI_SCANNER_RAW);
-    if ($ini === false || !isset($ini['client']['user'], $ini['client']['password'], $ini['client']['socket'])) {
+    $client = is_array($ini) ? ($ini['client'] ?? null) : null;
+    $user = is_array($client) ? (string) ($client['user'] ?? '') : '';
+    $password = is_array($client) ? (string) ($client['password'] ?? '') : '';
+    $host = is_array($client) ? (string) ($client['host'] ?? '') : '';
+    $port = 3306;
+    $socket = null;
+    $ok = $user !== '' && $password !== '' && $host !== '';
+    if ($ok && isset($client['port']) && $client['port'] !== '') {
+        if (preg_match('/^[0-9]+$/', (string) $client['port']) !== 1) {
+            $ok = false;
+        } else {
+            $port = (int) $client['port'];
+            if ($port < 1 || $port > 65535) {
+                $ok = false;
+            }
+        }
+    }
+    if ($ok && $host === 'localhost') {
+        $socket = (string) ($client['socket'] ?? '');
+        if ($socket === '') {
+            $ok = false;
+        }
+    } elseif ($ok && filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+        $ok = false;
+    }
+    if (!$ok) {
         error_log('gameweb credential file is unreadable');
         http_response_code(500);
         exit('The panel cannot reach the database.');
@@ -47,14 +72,7 @@ function db(): mysqli
     mysqli_report(MYSQLI_REPORT_ERROR | MYSQLI_REPORT_STRICT);
     try {
         $mysqli = mysqli_init();
-        $mysqli->real_connect(
-            'localhost',
-            $ini['client']['user'],
-            $ini['client']['password'],
-            'core',
-            3306,
-            $ini['client']['socket']
-        );
+        $mysqli->real_connect($host, $user, $password, 'core', $port, $socket);
         $mysqli->set_charset('utf8mb4');
     } catch (mysqli_sql_exception $e) {
         error_log($e->getMessage());
