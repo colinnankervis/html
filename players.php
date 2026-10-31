@@ -2,6 +2,7 @@
 declare(strict_types=1);
 
 require __DIR__ . '/lib/app.php';
+require __DIR__ . '/lib/forum.php';
 
 app_session();
 $me = require_user();
@@ -44,6 +45,7 @@ $users = db()->query(
     'SELECT id, username FROM core.users ORDER BY username'
 )->fetch_all(MYSQLI_ASSOC);
 $roster = players_roster($me);
+$profiles = players_profiles($roster);
 
 $inner = '<h1>Players</h1>';
 $inner .= '<p class="context">Signed in as ' . h($me['username']) . '. Adding a player does not grant game master.</p>';
@@ -85,6 +87,30 @@ if ($roster === []) {
     $inner .= '</tbody></table>';
 }
 $inner .= '</section>';
+
+if ($roster !== []) {
+    $inner .= '<section class="card"><h2>Profiles</h2>';
+    $inner .= '<p class="context">The username stays the account name. An empty field clears that value. Spawn looks like x:12 y:34.</p>';
+    if ($profiles['failed'] && $profiles['rows'] === []) {
+        $inner .= '<p>Profiles could not be read.</p>';
+    } elseif ($profiles['rows'] === []) {
+        $inner .= '<p>Profiles are not on these games yet.</p>';
+    } else {
+        foreach ($profiles['rows'] as $row) {
+            $suffix = (int) $row['catalog_id'] . '_' . (int) $row['user_id'];
+            $inner .= '<h2>' . h($row['game_name']) . ' · ' . h($row['username']) . '</h2>';
+            $inner .= players_form('save_player_profile');
+            $inner .= '<input type="hidden" name="user_id" value="' . (int) $row['user_id'] . '">';
+            $inner .= '<input type="hidden" name="catalog_id" value="' . (int) $row['catalog_id'] . '">';
+            $inner .= '<div class="field"><label for="display_' . $suffix . '">Display name</label>';
+            $inner .= '<input id="display_' . $suffix . '" name="display_name" maxlength="32" pattern="[A-Za-z][A-Za-z0-9_]{0,31}" value="' . h($row['display_name']) . '"></div>';
+            $inner .= '<div class="field"><label for="spawn_' . $suffix . '">Spawn</label>';
+            $inner .= '<input id="spawn_' . $suffix . '" name="spawn_location" maxlength="64" pattern="x:-?[0-9]+ y:-?[0-9]+" value="' . h($row['spawn_location']) . '"></div>';
+            $inner .= '<button type="submit">Save</button></form>';
+        }
+    }
+    $inner .= '</section>';
+}
 
 if (is_hx()) {
     echo $inner;
@@ -160,7 +186,8 @@ function players_roster(array $me): array
 {
     if ((int) $me['application_admin'] === 1) {
         return db()->query(
-            'SELECT u.id AS user_id, u.username, m.member_role, c.id AS catalog_id, c.game_name
+            'SELECT u.id AS user_id, u.username, m.member_role, c.id AS catalog_id, c.game_name,
+                    c.database_name
              FROM core.membership m
              JOIN core.users u ON u.id = m.user_id
              JOIN core.catalog c ON c.id = m.catalog_id
@@ -169,7 +196,8 @@ function players_roster(array $me): array
     }
     $id = (int) $me['id'];
     $stmt = db()->prepare(
-        'SELECT u.id AS user_id, u.username, m.member_role, c.id AS catalog_id, c.game_name
+        'SELECT u.id AS user_id, u.username, m.member_role, c.id AS catalog_id, c.game_name,
+                c.database_name
          FROM core.membership mine
          JOIN core.catalog c ON c.id = mine.catalog_id
          JOIN core.membership m ON m.catalog_id = c.id
@@ -188,6 +216,7 @@ function players_act(array $me, string $action): array
         return match ($action) {
             'add_player' => players_add($me),
             'remove_player' => players_remove($me),
+            'save_player_profile' => players_save_profile($me),
             default => ['error' => 'That action is not available.', 'notice' => ''],
         };
     } catch (mysqli_sql_exception $e) {
@@ -297,4 +326,108 @@ function players_remove(array $me): array
     audit((int) $me['id'], $me['username'], $target, 'remove_player');
     $db->commit();
     return ['error' => '', 'notice' => 'Removed ' . $user['username'] . ' from ' . $game['game_name'] . '.'];
+}
+
+function players_profiles(array $roster): array
+{
+    $byDb = [];
+    foreach ($roster as $row) {
+        $database = (string) ($row['database_name'] ?? '');
+        if (!database_name_ok($database)) {
+            continue;
+        }
+        $byDb[$database][] = $row;
+    }
+    $out = [];
+    $failed = false;
+    foreach ($byDb as $database => $rows) {
+        try {
+            $listed = db()->query(
+                'SELECT user_id, display_name, spawn_location FROM ' . forum_qual($database)
+                . '.player_profile'
+            )->fetch_all(MYSQLI_ASSOC);
+        } catch (mysqli_sql_exception $e) {
+            error_log($e->getMessage());
+            if (!mysql_absent($e)) {
+                $failed = true;
+            }
+            continue;
+        }
+        $found = [];
+        foreach ($listed as $profile) {
+            $found[(int) $profile['user_id']] = $profile;
+        }
+        foreach ($rows as $row) {
+            $profile = $found[(int) $row['user_id']] ?? null;
+            $out[] = [
+                'catalog_id' => (int) $row['catalog_id'],
+                'game_name' => (string) $row['game_name'],
+                'user_id' => (int) $row['user_id'],
+                'username' => (string) $row['username'],
+                'display_name' => $profile === null ? '' : (string) ($profile['display_name'] ?? ''),
+                'spawn_location' => $profile === null ? '' : (string) ($profile['spawn_location'] ?? ''),
+            ];
+        }
+    }
+    return ['rows' => $out, 'failed' => $failed];
+}
+
+function players_save_profile(array $me): array
+{
+    $pair = players_pair($me);
+    if (!$pair || !database_name_ok((string) $pair['game']['database_name'])) {
+        return ['error' => 'Choose a user and a game.', 'notice' => ''];
+    }
+    $user = $pair['user'];
+    $game = $pair['game'];
+    $userId = (int) $user['id'];
+    $catalogId = (int) $game['id'];
+    $database = (string) $game['database_name'];
+    $name = profile_name((string) ($_POST['display_name'] ?? ''));
+    $spawn = profile_spawn((string) ($_POST['spawn_location'] ?? ''));
+    if (!$name['ok']) {
+        return ['error' => 'Use a display name that starts with a letter, or leave it blank.', 'notice' => ''];
+    }
+    if (!$spawn['ok']) {
+        return ['error' => 'Use a spawn like x:12 y:34, or leave it blank.', 'notice' => ''];
+    }
+    $stmt = db()->prepare(
+        'SELECT member_role FROM core.membership WHERE user_id = ? AND catalog_id = ?'
+    );
+    $stmt->bind_param('ii', $userId, $catalogId);
+    $stmt->execute();
+    $member = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    if (!$member) {
+        return ['error' => 'That account is not on ' . $game['game_name'] . '.', 'notice' => ''];
+    }
+    $display = $name['value'];
+    $place = $spawn['value'];
+    $qual = forum_qual($database);
+    $db = db();
+    $db->begin_transaction();
+    $stmt = $db->prepare('SELECT user_id FROM ' . $qual . '.player_profile WHERE user_id = ?');
+    $stmt->bind_param('i', $userId);
+    $stmt->execute();
+    $existing = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    if ($existing) {
+        $stmt = $db->prepare(
+            'UPDATE ' . $qual . '.player_profile SET spawn_location = ?, display_name = ? WHERE user_id = ?'
+        );
+        $stmt->bind_param('ssi', $place, $display, $userId);
+        $stmt->execute();
+        $stmt->close();
+    } elseif ($display !== null || $place !== null) {
+        $stmt = $db->prepare(
+            'INSERT INTO ' . $qual . '.player_profile (user_id, spawn_location, display_name) VALUES (?, ?, ?)'
+        );
+        $stmt->bind_param('iss', $userId, $place, $display);
+        $stmt->execute();
+        $stmt->close();
+    }
+    $target = 'profile:' . $user['username'] . ':' . $database;
+    audit((int) $me['id'], $me['username'], $target, 'save_player_profile');
+    $db->commit();
+    return ['error' => '', 'notice' => 'Saved the profile for ' . $user['username'] . '.'];
 }

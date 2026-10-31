@@ -78,6 +78,8 @@ function control_opcode(string $name): int
         'delete' => 5,
         'create-agent' => 6,
         'delete-agent' => 7,
+        'create-family' => 8,
+        'delete-family' => 9,
         default => 0,
     };
 }
@@ -106,6 +108,8 @@ function control_send(int $catalogId, string $opcode, array $names): ?string
         $hostId = (string) ($topology['host_id'] ?? '');
     } elseif ($opcode === 'create-agent' || $opcode === 'delete-agent') {
         $config = (string) ($names['agent_name'] ?? '');
+    } elseif ($opcode === 'create-family' || $opcode === 'delete-family') {
+        $config = (string) ($names['family_name'] ?? '');
     }
     $payload = control_le64($catalogId)
         . control_le16(strlen($game))

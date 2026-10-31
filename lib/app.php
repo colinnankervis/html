@@ -196,6 +196,38 @@ function ident_ok(string $name): bool
     return preg_match('/^[A-Za-z][A-Za-z0-9_]{0,31}$/', $name) === 1;
 }
 
+/* Blank is stored as NULL. value is null when the field is empty. */
+function profile_name(string $value): array
+{
+    $value = trim($value);
+    if ($value === '') {
+        return ['ok' => true, 'value' => null];
+    }
+    if (!ident_ok($value)) {
+        return ['ok' => false, 'value' => null];
+    }
+    return ['ok' => true, 'value' => $value];
+}
+
+/* Blank is stored as NULL. The text is x:<int> y:<int>. */
+function profile_spawn(string $value): array
+{
+    $value = trim($value);
+    if ($value === '') {
+        return ['ok' => true, 'value' => null];
+    }
+    if (strlen($value) > 64 || preg_match('/^x:-?[0-9]+ y:-?[0-9]+$/', $value) !== 1) {
+        return ['ok' => false, 'value' => null];
+    }
+    return ['ok' => true, 'value' => $value];
+}
+
+function mysql_absent(mysqli_sql_exception $e): bool
+{
+    $code = (int) $e->getCode();
+    return $code === 1049 || $code === 1146;
+}
+
 function database_name_ok(string $name): bool
 {
     return ident_ok($name)
