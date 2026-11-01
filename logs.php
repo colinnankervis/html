@@ -236,7 +236,8 @@ function logs_simulation(string $database): string
 {
     $rows = logs_rows(
         $database,
-        'SELECT l.event_kind, l.actor_user_id, u.username, l.action, l.target, l.outcome, l.created_at
+        'SELECT l.sim_tick, l.world_version, l.event_kind, l.actor_user_id, u.username,
+                l.action, l.target, l.outcome, l.created_at
          FROM __DB__.simulation_log l
          LEFT JOIN core.users u ON u.id = l.actor_user_id
          ORDER BY l.id DESC
@@ -249,10 +250,14 @@ function logs_simulation(string $database): string
                 : ($row['actor_user_id'] === null ? '' : (string) $row['actor_user_id']);
             $rows[$i]['target'] = $row['target'] === null ? '' : (string) $row['target'];
             $rows[$i]['when'] = stamp((string) $row['created_at']);
+            $rows[$i]['tick'] = (string) $row['sim_tick'];
+            $rows[$i]['generation'] = (string) $row['world_version'];
         }
     }
     return logs_table($rows, [
         'when' => 'When',
+        'tick' => 'Tick',
+        'generation' => 'Generation',
         'who' => 'Actor',
         'action' => 'Action',
         'target' => 'Target',
