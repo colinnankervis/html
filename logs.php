@@ -189,21 +189,37 @@ function logs_agent(string $database): string
 {
     $rows = logs_rows(
         $database,
-        'SELECT agent_id, task, created_at
-         FROM __DB__.agent_log
-         ORDER BY id DESC
+        'SELECT l.sim_tick, l.generation, l.event_kind, l.agent_id, a.agent_name,
+                l.action, l.target, l.outcome, l.created_at
+         FROM __DB__.agent_log l
+         LEFT JOIN __DB__.agent a ON a.id = l.agent_id
+         ORDER BY l.id DESC
          LIMIT ' . LOG_ROWS
     );
     if (is_array($rows)) {
         foreach ($rows as $i => $row) {
-            $rows[$i]['agent'] = $row['agent_id'] === null ? '' : (string) $row['agent_id'];
+            if ($row['agent_name'] !== null && $row['agent_name'] !== '') {
+                $rows[$i]['agent'] = (string) $row['agent_name'];
+            } elseif ($row['agent_id'] === null) {
+                $rows[$i]['agent'] = '';
+            } else {
+                $rows[$i]['agent'] = (string) $row['agent_id'];
+            }
+            $rows[$i]['target'] = $row['target'] === null ? '' : (string) $row['target'];
             $rows[$i]['when'] = stamp((string) $row['created_at']);
+            $rows[$i]['tick'] = (string) $row['sim_tick'];
+            $rows[$i]['generation'] = (string) $row['generation'];
         }
     }
     return logs_table($rows, [
         'when' => 'When',
+        'tick' => 'Tick',
+        'generation' => 'Generation',
         'agent' => 'Agent',
-        'task' => 'Task',
+        'action' => 'Action',
+        'target' => 'Target',
+        'outcome' => 'Outcome',
+        'event_kind' => 'Kind',
     ]);
 }
 
