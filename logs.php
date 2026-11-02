@@ -190,7 +190,7 @@ function logs_agent(string $database): string
     $rows = logs_rows(
         $database,
         'SELECT l.sim_tick, l.generation, l.event_kind, l.agent_id, a.agent_name,
-                l.action, l.target, l.outcome, l.created_at
+                l.action, l.command, l.target, l.comment, l.outcome, l.created_at
          FROM __DB__.agent_log l
          LEFT JOIN __DB__.agent a ON a.id = l.agent_id
          ORDER BY l.id DESC
@@ -205,7 +205,9 @@ function logs_agent(string $database): string
             } else {
                 $rows[$i]['agent'] = (string) $row['agent_id'];
             }
+            $rows[$i]['command'] = $row['command'] === null ? '' : (string) $row['command'];
             $rows[$i]['target'] = $row['target'] === null ? '' : (string) $row['target'];
+            $rows[$i]['comment'] = $row['comment'] === null ? '' : (string) $row['comment'];
             $rows[$i]['when'] = stamp((string) $row['created_at']);
             $rows[$i]['tick'] = (string) $row['sim_tick'];
             $rows[$i]['generation'] = (string) $row['generation'];
@@ -216,10 +218,12 @@ function logs_agent(string $database): string
         'tick' => 'Tick',
         'generation' => 'Generation',
         'agent' => 'Agent',
-        'action' => 'Action',
-        'target' => 'Target',
-        'outcome' => 'Outcome',
         'event_kind' => 'Kind',
+        'action' => 'Action',
+        'command' => 'Command',
+        'target' => 'Target',
+        'comment' => 'Comment',
+        'outcome' => 'Outcome',
     ]);
 }
 
