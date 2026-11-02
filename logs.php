@@ -5,6 +5,12 @@ require __DIR__ . '/lib/app.php';
 require __DIR__ . '/lib/forum.php';
 
 const LOG_ROWS = 200;
+/* PROTO_AGENT_ACTOR_BASE. An agent actor id is this plus agent.id. */
+const AGENT_ACTOR_BASE = 2147483648;
+/* PROTO_FAMILY_ACTOR_BASE. Family accounts sit below the agent band. */
+const FAMILY_ACTOR_BASE = 1073741824;
+/* PROTO_PLAYER_OBJECT_BASE. A body id is this plus the account id. */
+const PLAYER_OBJECT_BASE = 4294967296;
 
 app_session();
 $me = require_admin();
@@ -118,6 +124,47 @@ function logs_qual(string $database): ?string
     return forum_qual($database);
 }
 
+function logs_target_joins(): string
+{
+    $body = PLAYER_OBJECT_BASE;
+    $playerEnd = $body + FAMILY_ACTOR_BASE;
+    $agentStart = $body + AGENT_ACTOR_BASE;
+    $agentEnd = $body * 2;
+    return " LEFT JOIN core.users tu"
+        . " ON l.target REGEXP '^[0-9]+$'"
+        . " AND CAST(l.target AS UNSIGNED) >= {$body}"
+        . " AND CAST(l.target AS UNSIGNED) < {$playerEnd}"
+        . " AND tu.id = CAST(l.target AS UNSIGNED) - {$body}"
+        . " LEFT JOIN __DB__.agent ta"
+        . " ON l.target REGEXP '^[0-9]+$'"
+        . " AND CAST(l.target AS UNSIGNED) >= {$agentStart}"
+        . " AND CAST(l.target AS UNSIGNED) < {$agentEnd}"
+        . " AND ta.id = CAST(l.target AS UNSIGNED) - {$agentStart}";
+}
+
+function logs_target_label(?string $target, ?string $username, ?string $agentName, ?string $kind): string
+{
+    if ($target === null || $target === '') {
+        return '';
+    }
+    if ($username !== null && $username !== '') {
+        return $username;
+    }
+    if ($agentName !== null && $agentName !== '') {
+        return $agentName;
+    }
+    $label = match ($kind ?? '') {
+        '10' => 'deer',
+        '11' => 'meat',
+        '20' => 'hall',
+        default => '',
+    };
+    if ($label !== '' && preg_match('/^[0-9]+$/', $target) === 1) {
+        return $label . '-' . $target;
+    }
+    return $target;
+}
+
 function logs_rows(string $database, string $sql): array|string
 {
     $qual = logs_qual($database);
@@ -190,9 +237,11 @@ function logs_agent(string $database): string
     $rows = logs_rows(
         $database,
         'SELECT l.sim_tick, l.generation, l.event_kind, l.agent_id, a.agent_name,
-                l.action, l.command, l.target, l.comment, l.outcome, l.created_at
+                l.action, l.command, l.target, l.target_kind, tu.username AS target_user,
+                ta.agent_name AS target_agent, l.comment, l.outcome, l.created_at
          FROM __DB__.agent_log l
-         LEFT JOIN __DB__.agent a ON a.id = l.agent_id
+         LEFT JOIN __DB__.agent a ON a.id = l.agent_id'
+        . logs_target_joins() . '
          ORDER BY l.id DESC
          LIMIT ' . LOG_ROWS
     );
@@ -206,7 +255,12 @@ function logs_agent(string $database): string
                 $rows[$i]['agent'] = (string) $row['agent_id'];
             }
             $rows[$i]['command'] = $row['command'] === null ? '' : (string) $row['command'];
-            $rows[$i]['target'] = $row['target'] === null ? '' : (string) $row['target'];
+            $rows[$i]['target'] = logs_target_label(
+                $row['target'] === null ? null : (string) $row['target'],
+                $row['target_user'] === null ? null : (string) $row['target_user'],
+                $row['target_agent'] === null ? null : (string) $row['target_agent'],
+                $row['target_kind'] === null ? null : (string) $row['target_kind']
+            );
             $rows[$i]['comment'] = $row['comment'] === null ? '' : (string) $row['comment'];
             $rows[$i]['when'] = stamp((string) $row['created_at']);
             $rows[$i]['tick'] = (string) $row['sim_tick'];
@@ -257,18 +311,35 @@ function logs_simulation(string $database): string
     $rows = logs_rows(
         $database,
         'SELECT l.sim_tick, l.world_version, l.event_kind, l.actor_user_id, u.username,
-                l.action, l.target, l.outcome, l.created_at
+                a.agent_name, l.action, l.target, l.target_kind, tu.username AS target_user,
+                ta.agent_name AS target_agent, l.outcome, l.created_at
          FROM __DB__.simulation_log l
          LEFT JOIN core.users u ON u.id = l.actor_user_id
+         LEFT JOIN __DB__.agent a
+           ON l.actor_user_id >= ' . AGENT_ACTOR_BASE . '
+          AND l.actor_user_id < ' . (AGENT_ACTOR_BASE * 2) . '
+          AND a.id = l.actor_user_id - ' . AGENT_ACTOR_BASE
+        . logs_target_joins() . '
          ORDER BY l.id DESC
          LIMIT ' . LOG_ROWS
     );
     if (is_array($rows)) {
         foreach ($rows as $i => $row) {
-            $rows[$i]['who'] = $row['username'] !== null && $row['username'] !== ''
-                ? (string) $row['username']
-                : ($row['actor_user_id'] === null ? '' : (string) $row['actor_user_id']);
-            $rows[$i]['target'] = $row['target'] === null ? '' : (string) $row['target'];
+            if ($row['username'] !== null && $row['username'] !== '') {
+                $rows[$i]['who'] = (string) $row['username'];
+            } elseif ($row['agent_name'] !== null && $row['agent_name'] !== '') {
+                $rows[$i]['who'] = (string) $row['agent_name'];
+            } elseif ($row['actor_user_id'] === null) {
+                $rows[$i]['who'] = '';
+            } else {
+                $rows[$i]['who'] = (string) $row['actor_user_id'];
+            }
+            $rows[$i]['target'] = logs_target_label(
+                $row['target'] === null ? null : (string) $row['target'],
+                $row['target_user'] === null ? null : (string) $row['target_user'],
+                $row['target_agent'] === null ? null : (string) $row['target_agent'],
+                $row['target_kind'] === null ? null : (string) $row['target_kind']
+            );
             $rows[$i]['when'] = stamp((string) $row['created_at']);
             $rows[$i]['tick'] = (string) $row['sim_tick'];
             $rows[$i]['generation'] = (string) $row['world_version'];

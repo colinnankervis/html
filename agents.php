@@ -42,6 +42,7 @@ if ($notice === '') {
 }
 
 $games = agents_games($me);
+$agentHosts = control_hosts('agent_supervise');
 $roster = agents_roster($games);
 $profiles = agents_profiles($roster);
 $families = agents_families($games);
@@ -56,13 +57,14 @@ if ($error !== '') {
 
 $inner .= '<section class="card"><h2>Create an agent</h2>';
 $inner .= '<p class="context">Create and delete wait up to thirty seconds. The game can be ready, stopped, or failed.</p>';
-if ($games === []) {
-    $inner .= '<p>No games are ready, stopped, or failed.</p>';
+if ($games === [] || $agentHosts === []) {
+    $inner .= '<p>No games are ready, stopped, or failed, or no agent host has registered in the last minute.</p>';
 } else {
     $inner .= agents_form('create_agent');
     $inner .= '<div class="field"><label for="agent_name">Name</label>';
     $inner .= '<input id="agent_name" name="agent_name" required maxlength="32" pattern="[A-Za-z][A-Za-z0-9_]{0,31}"></div>';
     $inner .= agents_game_select($games);
+    $inner .= control_host_select($agentHosts, 'create_agent_host');
     $inner .= '<button class="primary" type="submit">Create</button></form>';
 }
 $inner .= '</section>';
@@ -79,7 +81,7 @@ if ($roster === []) {
         $inner .= agents_button('delete_agent', 'Delete', [
             'catalog_id' => (int) $row['catalog_id'],
             'agent_name' => (string) $row['agent_name'],
-        ]);
+        ], $agentHosts, 'delete_agent_host_' . (int) $row['catalog_id'] . '_' . (int) $row['agent_id']);
         $inner .= '</td></tr>';
     }
     $inner .= '</tbody></table>';
@@ -112,13 +114,14 @@ if ($roster !== []) {
 
 $inner .= '<section class="card"><h2>Create a family</h2>';
 $inner .= '<p class="context">Create and delete wait up to thirty seconds. The name cannot match an agent. The key stays on the game host.</p>';
-if ($games === []) {
-    $inner .= '<p>No games are ready, stopped, or failed.</p>';
+if ($games === [] || $agentHosts === []) {
+    $inner .= '<p>No games are ready, stopped, or failed, or no agent host has registered in the last minute.</p>';
 } else {
     $inner .= agents_form('create_family');
     $inner .= '<div class="field"><label for="family_name">Name</label>';
     $inner .= '<input id="family_name" name="family_name" required maxlength="32" pattern="[A-Za-z][A-Za-z0-9_]{0,31}"></div>';
     $inner .= agents_game_select($games, 'family_game');
+    $inner .= control_host_select($agentHosts, 'create_family_host');
     $inner .= '<button class="primary" type="submit">Create</button></form>';
 }
 $inner .= '</section>';
@@ -138,7 +141,7 @@ if ($families['failed'] && $families['rows'] === []) {
         $inner .= agents_button('delete_family', 'Delete', [
             'catalog_id' => (int) $row['catalog_id'],
             'family_name' => (string) $row['family_name'],
-        ]);
+        ], $agentHosts, 'delete_family_host_' . (int) $row['catalog_id'] . '_' . (int) ($row['family_id'] ?? 0));
         $inner .= '</td></tr>';
     }
     $inner .= '</tbody></table>';
@@ -170,14 +173,28 @@ function agents_form(string $action): string
         . '<input type="hidden" name="action" value="' . h($action) . '">';
 }
 
-function agents_button(string $action, string $label, array $fields): string
+function agents_button(string $action, string $label, array $fields, array $hosts = [], string $hostField = ''): string
 {
     $html = agents_form($action);
     foreach ($fields as $name => $value) {
         $html .= '<input type="hidden" name="' . h((string) $name) . '" value="' . h((string) $value) . '">';
     }
+    if ($hosts !== [] && $hostField !== '') {
+        $html .= control_host_select($hosts, $hostField);
+    }
     $html .= '<button type="submit">' . h($label) . '</button></form>';
     return $html;
+}
+
+function agents_chosen_host(): ?array
+{
+    $posted = trim((string) ($_POST['host_id'] ?? ''));
+    foreach (control_hosts('agent_supervise') as $host) {
+        if ((string) $host['host_id'] === $posted) {
+            return $host;
+        }
+    }
+    return null;
 }
 
 function agents_game_select(array $games, string $id = 'agent_game'): string
@@ -316,7 +333,11 @@ function agents_create(array $me): array
     if (agents_family_find($database, $name)) {
         return ['error' => 'That name is already used by a family.', 'notice' => ''];
     }
-    $stmt = db()->prepare('SELECT opcode FROM core.catalog WHERE id = ?');
+    $host = agents_chosen_host();
+    if ($host === null) {
+        return ['error' => 'Choose an agent host that is supervising.', 'notice' => ''];
+    }
+    $stmt = db()->prepare('SELECT agent_opcode FROM core.catalog WHERE id = ?');
     $stmt->bind_param('i', $catalogId);
     $stmt->execute();
     $row = $stmt->get_result()->fetch_assoc();
@@ -324,14 +345,14 @@ function agents_create(array $me): array
     if (!$row) {
         return ['error' => 'That game is not in the catalog.', 'notice' => ''];
     }
-    if ($row['opcode'] !== null && $row['opcode'] !== '') {
+    if ($row['agent_opcode'] !== null && $row['agent_opcode'] !== '') {
         return ['error' => 'A request is already recorded for this game.', 'notice' => ''];
     }
     $opcode = 'create-agent';
     $db = db();
     $db->begin_transaction();
     $stmt = $db->prepare(
-        "UPDATE core.catalog SET opcode = ? WHERE id = ? AND opcode IS NULL
+        "UPDATE core.catalog SET agent_opcode = ? WHERE id = ? AND agent_opcode IS NULL
          AND state IN ('ready', 'stopped', 'failed')"
     );
     $stmt->bind_param('si', $opcode, $catalogId);
@@ -340,13 +361,20 @@ function agents_create(array $me): array
         $db->rollback();
         return ['error' => 'That game changed. Look at the row and try again.', 'notice' => ''];
     }
-    audit((int) $me['id'], $me['username'], $database, 'create_agent');
     $db->commit();
-    $result = control_finish($catalogId, 'create-agent', ['agent_name' => $name]);
+    $result = control_finish(
+        $catalogId,
+        'create-agent',
+        ['agent_name' => $name],
+        (string) $host['address'],
+        (int) $host['control_port'],
+        (string) $host['host_id']
+    );
     if ($result['error'] !== '') {
         return ['error' => $result['error'], 'notice' => ''];
     }
     if (agents_find($database, $name)) {
+        audit((int) $me['id'], $me['username'], $database, 'create_agent');
         return ['error' => '', 'notice' => 'Agent ' . $name . ' is recorded.'];
     }
     return ['error' => 'The master did not record the agent.', 'notice' => ''];
@@ -368,7 +396,11 @@ function agents_delete(array $me): array
     if (!agents_find($database, $name)) {
         return ['error' => 'That agent is not recorded.', 'notice' => ''];
     }
-    $stmt = db()->prepare('SELECT opcode FROM core.catalog WHERE id = ?');
+    $host = agents_chosen_host();
+    if ($host === null) {
+        return ['error' => 'Choose an agent host that is supervising.', 'notice' => ''];
+    }
+    $stmt = db()->prepare('SELECT agent_opcode FROM core.catalog WHERE id = ?');
     $stmt->bind_param('i', $catalogId);
     $stmt->execute();
     $row = $stmt->get_result()->fetch_assoc();
@@ -376,14 +408,14 @@ function agents_delete(array $me): array
     if (!$row) {
         return ['error' => 'That game is not in the catalog.', 'notice' => ''];
     }
-    if ($row['opcode'] !== null && $row['opcode'] !== '') {
+    if ($row['agent_opcode'] !== null && $row['agent_opcode'] !== '') {
         return ['error' => 'A request is already recorded for this game.', 'notice' => ''];
     }
     $opcode = 'delete-agent';
     $db = db();
     $db->begin_transaction();
     $stmt = $db->prepare(
-        "UPDATE core.catalog SET opcode = ? WHERE id = ? AND opcode IS NULL
+        "UPDATE core.catalog SET agent_opcode = ? WHERE id = ? AND agent_opcode IS NULL
          AND state IN ('ready', 'stopped', 'failed')"
     );
     $stmt->bind_param('si', $opcode, $catalogId);
@@ -394,7 +426,14 @@ function agents_delete(array $me): array
     }
     audit((int) $me['id'], $me['username'], $database, 'delete_agent');
     $db->commit();
-    $result = control_finish($catalogId, 'delete-agent', ['agent_name' => $name]);
+    $result = control_finish(
+        $catalogId,
+        'delete-agent',
+        ['agent_name' => $name],
+        (string) $host['address'],
+        (int) $host['control_port'],
+        (string) $host['host_id']
+    );
     if ($result['error'] !== '') {
         return ['error' => $result['error'], 'notice' => ''];
     }
@@ -615,9 +654,9 @@ function agents_family_by_id(string $database, int $id): ?array
     return $row ?: null;
 }
 
-function agents_request_opcode(array $me, int $catalogId, string $opcode, string $auditAction, string $database): ?string
+function agents_request_opcode(array $me, int $catalogId, string $opcode, string $auditAction, string $database, bool $auditNow = true): ?string
 {
-    $stmt = db()->prepare('SELECT opcode FROM core.catalog WHERE id = ?');
+    $stmt = db()->prepare('SELECT agent_opcode FROM core.catalog WHERE id = ?');
     $stmt->bind_param('i', $catalogId);
     $stmt->execute();
     $row = $stmt->get_result()->fetch_assoc();
@@ -625,13 +664,13 @@ function agents_request_opcode(array $me, int $catalogId, string $opcode, string
     if (!$row) {
         return 'That game is not in the catalog.';
     }
-    if ($row['opcode'] !== null && $row['opcode'] !== '') {
+    if ($row['agent_opcode'] !== null && $row['agent_opcode'] !== '') {
         return 'A request is already recorded for this game.';
     }
     $db = db();
     $db->begin_transaction();
     $stmt = $db->prepare(
-        "UPDATE core.catalog SET opcode = ? WHERE id = ? AND opcode IS NULL
+        "UPDATE core.catalog SET agent_opcode = ? WHERE id = ? AND agent_opcode IS NULL
          AND state IN ('ready', 'stopped', 'failed')"
     );
     $stmt->bind_param('si', $opcode, $catalogId);
@@ -642,7 +681,9 @@ function agents_request_opcode(array $me, int $catalogId, string $opcode, string
         return 'That game changed. Look at the row and try again.';
     }
     $stmt->close();
-    audit((int) $me['id'], $me['username'], $database, $auditAction);
+    if ($auditNow) {
+        audit((int) $me['id'], $me['username'], $database, $auditAction);
+    }
     $db->commit();
     return null;
 }
@@ -666,16 +707,28 @@ function agents_create_family(array $me): array
     if (agents_family_find($database, $name)) {
         return ['error' => 'That family is already recorded.', 'notice' => ''];
     }
-    $error = agents_request_opcode($me, $catalogId, 'create-family', 'create_family', $database);
+    $host = agents_chosen_host();
+    if ($host === null) {
+        return ['error' => 'Choose an agent host that is supervising.', 'notice' => ''];
+    }
+    $error = agents_request_opcode($me, $catalogId, 'create-family', 'create_family', $database, false);
     if ($error !== null) {
         return ['error' => $error, 'notice' => ''];
     }
-    $result = control_finish($catalogId, 'create-family', ['family_name' => $name]);
+    $result = control_finish(
+        $catalogId,
+        'create-family',
+        ['family_name' => $name],
+        (string) $host['address'],
+        (int) $host['control_port'],
+        (string) $host['host_id']
+    );
     if ($result['error'] !== '') {
         return ['error' => $result['error'], 'notice' => ''];
     }
     $recorded = agents_family_find($database, $name);
     if ($recorded) {
+        audit((int) $me['id'], $me['username'], $database, 'create_family');
         return ['error' => '', 'notice' => 'Family ' . $name . ' is recorded as ' . (int) $recorded['id'] . '.'];
     }
     return ['error' => 'The master did not record the family.', 'notice' => ''];
@@ -697,11 +750,22 @@ function agents_delete_family(array $me): array
     if (!agents_family_find($database, $name)) {
         return ['error' => 'That family is not recorded.', 'notice' => ''];
     }
+    $host = agents_chosen_host();
+    if ($host === null) {
+        return ['error' => 'Choose an agent host that is supervising.', 'notice' => ''];
+    }
     $error = agents_request_opcode($me, $catalogId, 'delete-family', 'delete_family', $database);
     if ($error !== null) {
         return ['error' => $error, 'notice' => ''];
     }
-    $result = control_finish($catalogId, 'delete-family', ['family_name' => $name]);
+    $result = control_finish(
+        $catalogId,
+        'delete-family',
+        ['family_name' => $name],
+        (string) $host['address'],
+        (int) $host['control_port'],
+        (string) $host['host_id']
+    );
     if ($result['error'] !== '') {
         return ['error' => $result['error'], 'notice' => ''];
     }

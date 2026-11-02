@@ -43,10 +43,13 @@ $users = db()->query(
 )->fetch_all(MYSQLI_ASSOC);
 
 $games = db()->query(
-    'SELECT id, game_name, database_name, config_name, state, opcode, published_port
+    'SELECT id, game_name, database_name, config_name, host_id, state, opcode, published_port,
+            agent_host_id, agent_state, agent_opcode
      FROM core.catalog
      ORDER BY game_name'
 )->fetch_all(MYSQLI_ASSOC);
+$pairHosts = control_hosts('pair_supervise');
+$agentHosts = control_hosts('agent_supervise');
 
 $inner = '<h1>Admin</h1>';
 $inner .= '<p class="context">Signed in as ' . h($me['username']) . '.</p>';
@@ -72,6 +75,11 @@ $inner .= '<div class="field"><label for="game_name">Game name</label><input id=
 $inner .= '<div class="field"><label for="database_name">Database name</label><input id="database_name" name="database_name" maxlength="32"></div>';
 $inner .= '<div class="field"><label for="config_name">Config name</label><input id="config_name" name="config_name" maxlength="32"></div>';
 $inner .= '<p class="meta">Database and config names match the game name when left blank.</p>';
+if ($pairHosts === []) {
+    $inner .= '<p>No game host has registered in the last minute.</p>';
+} else {
+    $inner .= control_host_select($pairHosts, 'create_game_host');
+}
 $inner .= '<button class="primary" type="submit">Create game</button></form></section>';
 $inner .= '</div>';
 
@@ -143,23 +151,60 @@ $inner .= '<p class="context">Each button sends one control message. Start, stop
 if ($games === []) {
     $inner .= '<p>No games are in the catalog.</p>';
 } else {
-    $inner .= '<table><thead><tr><th>Game</th><th>Database</th><th>State</th><th>Port</th><th>Opcode</th><th></th></tr></thead><tbody>';
+    $inner .= '<table><thead><tr><th>Game</th><th>Database</th><th>State</th><th>Port</th><th>Opcode</th><th>Host</th></tr></thead><tbody>';
     foreach ($games as $game) {
         $id = (int) $game['id'];
         $opcode = $game['opcode'] === null || $game['opcode'] === '' ? 'none' : $game['opcode'];
         $port = $game['published_port'] === null || $game['published_port'] === '' ? '' : (string) $game['published_port'];
+        $assigned = (string) ($game['host_id'] ?? '');
         $inner .= '<tr><td>' . h($game['game_name']);
         $inner .= '<span class="meta"><a href="/game-board.php?game=' . $id . '">Board</a>';
         $inner .= ' · <a href="/game-messages.php?game=' . $id . '">Messages</a></span></td>';
         $inner .= '<td>' . h($game['database_name']) . '</td>';
         $inner .= '<td>' . h($game['state']) . '</td>';
         $inner .= '<td>' . h($port) . '</td>';
-        $inner .= '<td>' . h($opcode) . '</td><td><div class="actions">';
-        $inner .= admin_button('start_game', 'Start', ['id' => $id]);
-        $inner .= admin_button('stop_game', 'Stop', ['id' => $id]);
-        $inner .= admin_button('restart_game', 'Restart', ['id' => $id]);
-        $inner .= admin_button('delete_game', 'Delete', ['id' => $id]);
-        $inner .= '</div></td></tr>';
+        $inner .= '<td>' . h($opcode) . '</td><td>';
+        $inner .= admin_row_form();
+        $inner .= '<input type="hidden" name="id" value="' . $id . '">';
+        $inner .= control_host_select(admin_host_choices($pairHosts, $assigned), 'game_host_' . $id, $assigned);
+        $inner .= '<div class="actions">';
+        $inner .= '<button type="submit" name="action" value="start_game">Start</button>';
+        $inner .= '<button type="submit" name="action" value="stop_game">Stop</button>';
+        $inner .= '<button type="submit" name="action" value="restart_game">Restart</button>';
+        $inner .= '<button type="submit" name="action" value="delete_game">Delete</button>';
+        $inner .= '</div></form></td></tr>';
+    }
+    $inner .= '</tbody></table>';
+}
+$inner .= '</section>';
+
+$inner .= '<section class="card"><h2>Agents</h2>';
+$inner .= '<p class="context">One plane host per game. Start runs from stopped or failed. Stop and restart run from ready. Each waits up to thirty seconds.</p>';
+if ($games === []) {
+    $inner .= '<p>No games are in the catalog.</p>';
+} else {
+    $inner .= '<table><thead><tr><th>Game</th><th>Agent host</th><th>State</th><th>Opcode</th><th></th></tr></thead><tbody>';
+    foreach ($games as $game) {
+        $id = (int) $game['id'];
+        $formId = 'agent_row_' . $id;
+        $agentState = (string) ($game['agent_state'] ?? 'stopped');
+        $agentOpcode = $game['agent_opcode'] === null || $game['agent_opcode'] === '' ? 'none' : $game['agent_opcode'];
+        $agentHost = (string) ($game['agent_host_id'] ?? '');
+        $inner .= '<tr><td>' . h($game['game_name']) . '</td><td>';
+        $inner .= control_host_select(admin_host_choices($agentHosts, $agentHost), 'agent_host_' . $id, $agentHost, $formId);
+        $inner .= '</td><td>' . h($agentState) . '</td>';
+        $inner .= '<td>' . h($agentOpcode) . '</td><td>';
+        $inner .= admin_row_form($formId);
+        $inner .= '<input type="hidden" name="id" value="' . $id . '">';
+        $inner .= '<div class="actions">';
+        if ($agentState === 'stopped' || $agentState === 'failed') {
+            $inner .= '<button type="submit" name="action" value="start_agent">Start</button>';
+        }
+        if ($agentState === 'ready') {
+            $inner .= '<button type="submit" name="action" value="stop_agent">Stop</button>';
+            $inner .= '<button type="submit" name="action" value="restart_agent">Restart</button>';
+        }
+        $inner .= '</div></form></td></tr>';
     }
     $inner .= '</tbody></table>';
 }
@@ -179,6 +224,30 @@ function admin_form(string $action): string
     return '<form method="post" action="/admin.php" hx-post="/admin.php" hx-target="#pane" hx-swap="innerHTML settle:150ms">'
         . '<input type="hidden" name="csrf" value="' . h(csrf_token()) . '">'
         . '<input type="hidden" name="action" value="' . h($action) . '">';
+}
+
+function admin_row_form(string $id = ''): string
+{
+    $idAttr = $id !== '' ? ' id="' . h($id) . '"' : '';
+    return '<form' . $idAttr . ' method="post" action="/admin.php" hx-post="/admin.php" hx-target="#pane" hx-swap="innerHTML settle:150ms">'
+        . '<input type="hidden" name="csrf" value="' . h(csrf_token()) . '">';
+}
+
+function admin_host_choices(array $fresh, string $assigned): array
+{
+    if ($assigned === '') {
+        return $fresh;
+    }
+    foreach ($fresh as $host) {
+        if ((string) $host['host_id'] === $assigned) {
+            return $fresh;
+        }
+    }
+    $row = control_host_row($assigned);
+    if ($row) {
+        array_unshift($fresh, $row);
+    }
+    return $fresh;
 }
 
 function admin_button(string $action, string $label, array $fields): string
@@ -242,6 +311,7 @@ function admin_act(array $me, string $action): array
             'revoke_master' => admin_set_master($me, false),
             'create_game' => admin_create_game($me),
             'start_game', 'stop_game', 'restart_game', 'delete_game' => admin_opcode($me, $action),
+            'start_agent', 'stop_agent', 'restart_agent' => admin_agent($me, $action),
             default => ['error' => 'That action is not available.', 'notice' => ''],
         };
     } catch (mysqli_sql_exception $e) {
@@ -478,11 +548,22 @@ function admin_create_game(array $me): array
         }
         throw $e;
     }
+    $hostId = trim((string) ($_POST['host_id'] ?? ''));
+    $target = null;
+    foreach (control_hosts('pair_supervise') as $host) {
+        if ((string) $host['host_id'] === $hostId) {
+            $target = $host;
+            break;
+        }
+    }
+    if ($target === null) {
+        return admin_fail('Choose a game host that is supervising.');
+    }
     return control_finish($catalogId, 'create', [
         'game_name' => $gameName,
         'database_name' => $databaseName,
         'config_name' => $configName,
-    ]);
+    ], (string) $target['address'], (int) $target['control_port'], $hostId);
 }
 
 function admin_opcode_refusal(string $opcode, string $state): string
@@ -529,7 +610,9 @@ function admin_opcode(array $me, string $action): array
         return admin_fail('That game is not in the catalog.');
     }
     $id = (int) $id;
-    $stmt = db()->prepare('SELECT id, database_name, state, opcode FROM core.catalog WHERE id = ?');
+    $stmt = db()->prepare(
+        'SELECT id, database_name, host_id, state, opcode, agent_state FROM core.catalog WHERE id = ?'
+    );
     $stmt->bind_param('i', $id);
     $stmt->execute();
     $game = $stmt->get_result()->fetch_assoc();
@@ -543,6 +626,18 @@ function admin_opcode(array $me, string $action): array
     if ($refusal !== '') {
         return admin_fail($refusal);
     }
+    if ($opcode === 'delete' && (string) ($game['agent_state'] ?? '') === 'ready') {
+        return admin_fail('Stop the plane host before deleting the game.');
+    }
+    $assigned = (string) ($game['host_id'] ?? '');
+    $posted = trim((string) ($_POST['host_id'] ?? ''));
+    if ($assigned === '' || $posted !== $assigned) {
+        return admin_fail('This game is supervised by a different host.');
+    }
+    $target = control_host_row($assigned);
+    if ($target === null) {
+        return admin_fail('That host has no control address.');
+    }
     $db = db();
     $db->begin_transaction();
     $stmt = $db->prepare(admin_opcode_sql($opcode));
@@ -554,5 +649,87 @@ function admin_opcode(array $me, string $action): array
     }
     audit((int) $me['id'], $me['username'], $game['database_name'], $action);
     $db->commit();
-    return control_finish($id, $opcode, []);
+    return control_finish($id, $opcode, [], (string) $target['address'], (int) $target['control_port']);
+}
+
+function admin_agent(array $me, string $action): array
+{
+    $map = [
+        'start_agent' => 'start-agent',
+        'stop_agent' => 'stop-agent',
+        'restart_agent' => 'restart-agent',
+    ];
+    $opcode = $map[$action];
+    $id = filter_input(INPUT_POST, 'id', FILTER_VALIDATE_INT);
+    if ($id === false || $id === null || $id < 1) {
+        return admin_fail('That game is not in the catalog.');
+    }
+    $id = (int) $id;
+    $stmt = db()->prepare(
+        'SELECT id, database_name, config_name, agent_host_id, agent_state, agent_opcode
+         FROM core.catalog WHERE id = ?'
+    );
+    $stmt->bind_param('i', $id);
+    $stmt->execute();
+    $game = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    if (!$game) {
+        return admin_fail('That game is not in the catalog.');
+    }
+    if ($game['agent_opcode'] !== null && $game['agent_opcode'] !== '') {
+        return admin_fail('A request is already recorded for this plane host.');
+    }
+    $state = (string) $game['agent_state'];
+    if ($opcode === 'start-agent' && $state !== 'stopped' && $state !== 'failed') {
+        return admin_fail('Start runs when the plane host is stopped or failed.');
+    }
+    if ($opcode !== 'start-agent' && $state !== 'ready') {
+        return admin_fail('Stop and restart run when the plane host is ready.');
+    }
+    $posted = trim((string) ($_POST['host_id'] ?? ''));
+    $target = null;
+    if ($opcode === 'start-agent') {
+        foreach (control_hosts('agent_supervise') as $host) {
+            if ((string) $host['host_id'] === $posted) {
+                $target = $host;
+                break;
+            }
+        }
+        if ($target === null) {
+            return admin_fail('Choose an agent host that is supervising.');
+        }
+    } else {
+        $assigned = (string) ($game['agent_host_id'] ?? '');
+        if ($assigned === '' || $posted !== $assigned) {
+            return admin_fail('This plane host is supervised by a different host.');
+        }
+        $target = control_host_row($assigned);
+        if ($target === null) {
+            return admin_fail('That host has no control address.');
+        }
+    }
+    $db = db();
+    $db->begin_transaction();
+    $sql = $opcode === 'start-agent'
+        ? "UPDATE core.catalog SET agent_opcode = ? WHERE id = ? AND agent_opcode IS NULL AND agent_state IN ('stopped', 'failed')"
+        : "UPDATE core.catalog SET agent_opcode = ? WHERE id = ? AND agent_opcode IS NULL AND agent_state = 'ready'";
+    $stmt = $db->prepare($sql);
+    $stmt->bind_param('si', $opcode, $id);
+    $stmt->execute();
+    if ($stmt->affected_rows !== 1) {
+        $stmt->close();
+        $db->rollback();
+        return admin_fail('That game changed. Look at the row and try again.');
+    }
+    $stmt->close();
+    audit((int) $me['id'], $me['username'], (string) $game['database_name'], $action);
+    $db->commit();
+    return control_finish(
+        $id,
+        $opcode,
+        [],
+        (string) $target['address'],
+        (int) $target['control_port'],
+        (string) $target['host_id']
+    );
 }

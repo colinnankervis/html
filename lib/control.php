@@ -80,21 +80,93 @@ function control_opcode(string $name): int
         'delete-agent' => 7,
         'create-family' => 8,
         'delete-family' => 9,
+        'start-agent' => 10,
+        'stop-agent' => 11,
+        'restart-agent' => 12,
         default => 0,
     };
 }
 
-/* One frame, then the socket closes. The wait is control_poll. */
-function control_send(int $catalogId, string $opcode, array $names): ?string
+function control_agent_opcode(string $name): bool
 {
+    return in_array($name, [
+        'create-agent',
+        'delete-agent',
+        'create-family',
+        'delete-family',
+        'start-agent',
+        'stop-agent',
+        'restart-agent',
+    ], true);
+}
+
+function control_column(string $opcode): string
+{
+    return control_agent_opcode($opcode) ? 'agent_opcode' : 'opcode';
+}
+
+/* flag is pair_supervise or agent_supervise. A host is listed while its
+ * heartbeat is newer than one minute. */
+function control_hosts(string $flag): array
+{
+    if ($flag !== 'pair_supervise' && $flag !== 'agent_supervise') {
+        return [];
+    }
+    $sql = 'SELECT host_id, display_name, address, control_port FROM core.hosts '
+        . 'WHERE ' . $flag . ' = 1 AND heartbeat IS NOT NULL '
+        . 'AND heartbeat > UTC_TIMESTAMP() - INTERVAL 1 MINUTE '
+        . 'ORDER BY display_name';
+    return db()->query($sql)->fetch_all(MYSQLI_ASSOC);
+}
+
+function control_host_row(string $hostId): ?array
+{
+    if (!ident_ok($hostId)) {
+        return null;
+    }
+    $stmt = db()->prepare(
+        'SELECT host_id, display_name, address, control_port FROM core.hosts WHERE host_id = ?'
+    );
+    $stmt->bind_param('s', $hostId);
+    $stmt->execute();
+    $row = $stmt->get_result()->fetch_assoc();
+    $stmt->close();
+    return $row ?: null;
+}
+
+function control_host_select(array $hosts, string $id, string $selected = '', string $form = ''): string
+{
+    $formAttr = $form !== '' ? ' form="' . h($form) . '"' : '';
+    $html = '<div class="field"><label for="' . h($id) . '">Host</label>';
+    $html .= '<select id="' . h($id) . '" name="host_id"' . $formAttr . ' required>';
+    $html .= '<option value="">Choose a host</option>';
+    foreach ($hosts as $host) {
+        $value = (string) $host['host_id'];
+        $mark = $selected !== '' && $selected === $value ? ' selected' : '';
+        $html .= '<option value="' . h($value) . '"' . $mark . '>' . h((string) $host['display_name']) . '</option>';
+    }
+    $html .= '</select></div>';
+    return $html;
+}
+
+/* One frame, then the socket closes. The wait is control_poll.
+ * $host and $port are that master's registered address and control port.
+ * Pair create sends $frameHostId. Agent opcodes send it too. Pair start,
+ * stop, restart, and delete send that length as 0. */
+function control_send(
+    int $catalogId,
+    string $opcode,
+    array $names,
+    string $host,
+    int $port,
+    string $frameHostId = ''
+): ?string {
     $type = control_opcode($opcode);
-    $topology = control_topology();
     $key = control_key();
     $user = current_user();
     $actor = $user ? (int) $user['id'] : 0;
-    $host = $topology['bind_address'] ?? '';
-    $port = (int) ($topology['control_port'] ?? 0);
-    if ($type === 0 || $key === null || $actor < 1 || $host === '' || $port < 1) {
+    if ($type === 0 || $key === null || $actor < 1 || $port < 1 || $port > 65535
+        || filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
         return 'The control channel is not configured. The catalog row was left unchanged.';
     }
     $game = '';
@@ -105,11 +177,21 @@ function control_send(int $catalogId, string $opcode, array $names): ?string
         $game = (string) ($names['game_name'] ?? '');
         $database = (string) ($names['database_name'] ?? '');
         $config = (string) ($names['config_name'] ?? '');
-        $hostId = (string) ($topology['host_id'] ?? '');
+        $hostId = $frameHostId;
+        if ($hostId === '') {
+            return 'Choose the master that supervises the game.';
+        }
     } elseif ($opcode === 'create-agent' || $opcode === 'delete-agent') {
         $config = (string) ($names['agent_name'] ?? '');
+        $hostId = $frameHostId;
     } elseif ($opcode === 'create-family' || $opcode === 'delete-family') {
         $config = (string) ($names['family_name'] ?? '');
+        $hostId = $frameHostId;
+    } elseif (control_agent_opcode($opcode)) {
+        $hostId = $frameHostId;
+    }
+    if (control_agent_opcode($opcode) && $hostId === '') {
+        return 'Choose the master that supervises agents.';
     }
     $payload = control_le64($catalogId)
         . control_le16(strlen($game))
@@ -174,12 +256,30 @@ function control_outcome(array $row): array
     return ['error' => '', 'notice' => 'The master finished the row.'];
 }
 
-function control_poll(int $catalogId, int $seconds): array
+function control_agent_outcome(array $row): array
 {
+    $state = (string) ($row['agent_state'] ?? '');
+    if ($state === 'ready') {
+        return ['error' => '', 'notice' => 'The plane host is ready.'];
+    }
+    if ($state === 'stopped') {
+        return ['error' => '', 'notice' => 'The plane host is stopped.'];
+    }
+    if ($state === 'failed') {
+        return ['error' => 'The master marked the plane host failed.', 'notice' => ''];
+    }
+    return ['error' => '', 'notice' => 'The master finished the request.'];
+}
+
+function control_poll(int $catalogId, int $seconds, string $column): array
+{
+    if ($column !== 'opcode' && $column !== 'agent_opcode') {
+        return ['error' => 'The control message could not be built. The catalog row was left unchanged.', 'notice' => ''];
+    }
     $deadline = microtime(true) + $seconds;
     while (microtime(true) < $deadline) {
         $stmt = db()->prepare(
-            'SELECT state, opcode, published_port FROM core.catalog WHERE id = ?'
+            'SELECT state, opcode, agent_state, agent_opcode, published_port FROM core.catalog WHERE id = ?'
         );
         $stmt->bind_param('i', $catalogId);
         $stmt->execute();
@@ -188,7 +288,10 @@ function control_poll(int $catalogId, int $seconds): array
         if (!$row) {
             return ['error' => 'That game is no longer in the catalog.', 'notice' => ''];
         }
-        if ($row['opcode'] === null) {
+        if ($row[$column] === null) {
+            if ($column === 'agent_opcode') {
+                return control_agent_outcome($row);
+            }
             return control_outcome($row);
         }
         usleep(200000);
@@ -199,9 +302,15 @@ function control_poll(int $catalogId, int $seconds): array
     ];
 }
 
-function control_finish(int $catalogId, string $opcode, array $names): array
-{
-    $sendError = control_send($catalogId, $opcode, $names);
+function control_finish(
+    int $catalogId,
+    string $opcode,
+    array $names,
+    string $host,
+    int $port,
+    string $frameHostId = ''
+): array {
+    $sendError = control_send($catalogId, $opcode, $names, $host, $port, $frameHostId);
     if ($sendError !== null) {
         return ['error' => $sendError, 'notice' => ''];
     }
@@ -211,7 +320,7 @@ function control_finish(int $catalogId, string $opcode, array $names): array
     if ($resume) {
         session_write_close();
     }
-    $result = control_poll($catalogId, $seconds);
+    $result = control_poll($catalogId, $seconds, control_column($opcode));
     if ($resume && session_status() !== PHP_SESSION_ACTIVE) {
         session_start();
     }
