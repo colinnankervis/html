@@ -15,9 +15,9 @@ function join_text(int $status, string $line): void
 
 function join_bind_address(): ?string
 {
-    $text = file_get_contents(MASTER_CONF);
+    $text = file_get_contents(GAMED_CONF);
     if ($text === false) {
-        error_log('master.conf is unreadable');
+        error_log('gamed.conf is unreadable');
         return null;
     }
     $bind = '';
@@ -32,7 +32,7 @@ function join_bind_address(): ?string
         }
     }
     if ($bind === '' || preg_match('/^[A-Za-z0-9._:-]+$/', $bind) !== 1) {
-        error_log('master.conf bind_address is missing');
+        error_log('gamed.conf bind_address is missing');
         return null;
     }
     return $bind;

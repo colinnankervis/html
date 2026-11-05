@@ -8,7 +8,7 @@ if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === 'app.php') {
 
 const HEARTBEAT_FRESH_SECONDS = 60;
 const DB_CNF = '/etc/gamed/gameweb.cnf';
-const MASTER_CONF = '/etc/gamed/master.conf';
+const GAMED_CONF = '/etc/gamed/gamed.conf';
 const DUMMY_HASH = '$2y$12$/BeF0qo3QRVxU1FmHToSyOXqX5gGNBB.VSsUjnFrzAJTnJb/KYlw2';
 
 function app_session(): void

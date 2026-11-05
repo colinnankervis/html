@@ -39,7 +39,7 @@ function control_pad32(string $value): string
 
 function control_topology(): array
 {
-    $text = file_get_contents(MASTER_CONF);
+    $text = file_get_contents(GAMED_CONF);
     if ($text === false) {
         return [];
     }

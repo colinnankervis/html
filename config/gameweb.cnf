@@ -1,0 +1,15 @@
+# Installed as /etc/gamed/gameweb.cnf, mode 0440, group www-data.
+# PHP reads this. The MariaDB client uses [client] and ignores [control].
+# The account is gameweb. Replace the password.
+# The control key is the same 64 hex digits as /etc/gamed/control.key.
+# Generate them with: openssl rand -hex 32
+# PHP sends this key so the admin pages can command gamed.
+
+[client]
+host=localhost
+socket=/run/mysqld/mysqld.sock
+user=gameweb
+password=replace-me
+
+[control]
+key=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
