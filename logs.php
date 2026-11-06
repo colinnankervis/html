@@ -106,6 +106,7 @@ function logs_game_pane(?array $selected): string
     $html .= logs_card('Communication log', logs_communication($database));
     $html .= logs_card('Agent log', logs_agent($database));
     $html .= logs_card('Simulation log', logs_simulation($database));
+    $html .= logs_card('Simulation trace', logs_trace($database));
     $html .= '</div>';
     return $html;
 }
@@ -235,11 +236,11 @@ function logs_agent(string $database): string
 {
     $rows = logs_rows(
         $database,
-        'SELECT l.sim_tick, l.generation, l.event_kind, l.agent_id, a.agent_name,
-                l.action, l.command, l.target, l.target_kind, tu.username AS target_user,
-                ta.agent_name AS target_agent, l.comment, l.outcome, l.created_at,
-                l.sketch_id, l.`cursor`, l.revision, l.resume_token, l.reject_reason,
-                l.affordance_id, l.request_seq
+        'SELECT l.sim_tick, l.generation, l.world_version, l.agent_version, l.event_kind,
+                l.agent_id, a.agent_name, l.action, l.command, l.target, l.target_kind,
+                tu.username AS target_user, ta.agent_name AS target_agent, l.comment,
+                l.outcome, l.created_at, l.sketch_id, l.`cursor`, l.revision,
+                l.resume_token, l.reject_reason, l.affordance_id, l.request_seq
          FROM __DB__.agent_log l
          LEFT JOIN __DB__.agent a ON a.id = l.agent_id'
         . logs_target_joins() . '
@@ -266,6 +267,8 @@ function logs_agent(string $database): string
             $rows[$i]['when'] = stamp((string) $row['created_at']);
             $rows[$i]['tick'] = (string) $row['sim_tick'];
             $rows[$i]['generation'] = (string) $row['generation'];
+            $rows[$i]['world_version'] = $row['world_version'] === null ? '' : (string) $row['world_version'];
+            $rows[$i]['agent_version'] = $row['agent_version'] === null ? '' : (string) $row['agent_version'];
             $rows[$i]['sketch_id'] = $row['sketch_id'] === null ? '' : (string) $row['sketch_id'];
             $rows[$i]['cursor'] = $row['cursor'] === null ? '' : (string) $row['cursor'];
             $rows[$i]['revision'] = $row['revision'] === null ? '' : (string) $row['revision'];
@@ -279,6 +282,8 @@ function logs_agent(string $database): string
         'when' => 'When',
         'tick' => 'Tick',
         'generation' => 'Generation',
+        'world_version' => 'World',
+        'agent_version' => 'Agent version',
         'agent' => 'Agent',
         'event_kind' => 'Kind',
         'action' => 'Action',
@@ -382,17 +387,64 @@ function logs_simulation(string $database): string
             );
             $rows[$i]['when'] = stamp((string) $row['created_at']);
             $rows[$i]['tick'] = (string) $row['sim_tick'];
-            $rows[$i]['generation'] = (string) $row['world_version'];
+            $rows[$i]['world_version'] = (string) $row['world_version'];
         }
     }
     return logs_table($rows, [
         'when' => 'When',
         'tick' => 'Tick',
-        'generation' => 'Generation',
+        'world_version' => 'World',
         'who' => 'Actor',
         'action' => 'Action',
         'target' => 'Target',
         'outcome' => 'Outcome',
         'event_kind' => 'Kind',
+    ]);
+}
+
+function logs_blank(mixed $value): string
+{
+    return $value === null ? '' : (string) $value;
+}
+
+function logs_trace(string $database): string
+{
+    $rows = logs_rows(
+        $database,
+        'SELECT l.sim_tick, l.world_version, l.event_kind, l.actor_id, l.target_id,
+                l.action_id, l.entity_id, l.old_value, l.new_value,
+                l.detail, l.log_rank, l.created_at
+         FROM __DB__.simulation_trace l
+         ORDER BY l.id DESC
+         LIMIT ' . LOG_ROWS
+    );
+    if (is_array($rows)) {
+        foreach ($rows as $i => $row) {
+            $rows[$i]['when'] = stamp((string) $row['created_at']);
+            $rows[$i]['tick'] = (string) $row['sim_tick'];
+            $rows[$i]['world_version'] = (string) $row['world_version'];
+            $rows[$i]['actor_id'] = logs_blank($row['actor_id']);
+            $rows[$i]['target_id'] = logs_blank($row['target_id']);
+            $rows[$i]['action_id'] = logs_blank($row['action_id']);
+            $rows[$i]['entity_id'] = logs_blank($row['entity_id']);
+            $rows[$i]['old_value'] = logs_blank($row['old_value']);
+            $rows[$i]['new_value'] = logs_blank($row['new_value']);
+            $rows[$i]['detail'] = logs_blank($row['detail']);
+            $rows[$i]['log_rank'] = (string) $row['log_rank'];
+        }
+    }
+    return logs_table($rows, [
+        'when' => 'When',
+        'tick' => 'Tick',
+        'world_version' => 'World',
+        'event_kind' => 'Kind',
+        'actor_id' => 'Actor',
+        'target_id' => 'Target',
+        'action_id' => 'Action',
+        'entity_id' => 'Entity',
+        'old_value' => 'Old',
+        'new_value' => 'New',
+        'detail' => 'Detail',
+        'log_rank' => 'Rank',
     ]);
 }
