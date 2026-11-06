@@ -355,7 +355,7 @@ function logs_simulation(string $database): string
 {
     $rows = logs_rows(
         $database,
-        'SELECT l.sim_tick, l.world_version, l.event_kind, l.actor_user_id, u.username,
+        'SELECT l.sim_tick, l.generation, l.world_version, l.event_kind, l.actor_user_id, u.username,
                 a.agent_name, l.action, l.target, l.target_kind, tu.username AS target_user,
                 ta.agent_name AS target_agent, l.outcome, l.created_at
          FROM __DB__.simulation_log l
@@ -387,12 +387,14 @@ function logs_simulation(string $database): string
             );
             $rows[$i]['when'] = stamp((string) $row['created_at']);
             $rows[$i]['tick'] = (string) $row['sim_tick'];
+            $rows[$i]['generation'] = logs_blank($row['generation']);
             $rows[$i]['world_version'] = (string) $row['world_version'];
         }
     }
     return logs_table($rows, [
         'when' => 'When',
         'tick' => 'Tick',
+        'generation' => 'Generation',
         'world_version' => 'World',
         'who' => 'Actor',
         'action' => 'Action',
@@ -411,7 +413,7 @@ function logs_trace(string $database): string
 {
     $rows = logs_rows(
         $database,
-        'SELECT l.sim_tick, l.world_version, l.event_kind, l.actor_id, l.target_id,
+        'SELECT l.sim_tick, l.generation, l.world_version, l.event_kind, l.actor_id, l.target_id,
                 l.action_id, l.entity_id, l.old_value, l.new_value,
                 l.detail, l.log_rank, l.created_at
          FROM __DB__.simulation_trace l
@@ -422,6 +424,7 @@ function logs_trace(string $database): string
         foreach ($rows as $i => $row) {
             $rows[$i]['when'] = stamp((string) $row['created_at']);
             $rows[$i]['tick'] = (string) $row['sim_tick'];
+            $rows[$i]['generation'] = logs_blank($row['generation']);
             $rows[$i]['world_version'] = (string) $row['world_version'];
             $rows[$i]['actor_id'] = logs_blank($row['actor_id']);
             $rows[$i]['target_id'] = logs_blank($row['target_id']);
@@ -436,6 +439,7 @@ function logs_trace(string $database): string
     return logs_table($rows, [
         'when' => 'When',
         'tick' => 'Tick',
+        'generation' => 'Generation',
         'world_version' => 'World',
         'event_kind' => 'Kind',
         'actor_id' => 'Actor',
