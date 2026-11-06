@@ -96,18 +96,17 @@ function logs_picker(array $games, ?array $selected): string
 function logs_game_pane(?array $selected): string
 {
     if ($selected === null) {
-        return '<div id="game-logs" class="bento"><section class="card"><h2>Game logs</h2><p>Choose a game.</p></section></div>';
+        return '<div id="game-logs"><section class="card"><h2>Game logs</h2><p>Choose a game.</p></section></div>';
     }
     $name = (string) $selected['game_name'];
     $database = (string) $selected['database_name'];
     $html = '<div id="game-logs">';
     $html .= '<h2>' . h($name) . '</h2>';
-    $html .= '<div class="bento">';
     $html .= logs_card('Active players', logs_players($database));
-    $html .= logs_card('Agent log', logs_agent($database));
     $html .= logs_card('Communication log', logs_communication($database));
+    $html .= logs_card('Agent log', logs_agent($database));
     $html .= logs_card('Simulation log', logs_simulation($database));
-    $html .= '</div></div>';
+    $html .= '</div>';
     return $html;
 }
 
@@ -238,7 +237,9 @@ function logs_agent(string $database): string
         $database,
         'SELECT l.sim_tick, l.generation, l.event_kind, l.agent_id, a.agent_name,
                 l.action, l.command, l.target, l.target_kind, tu.username AS target_user,
-                ta.agent_name AS target_agent, l.comment, l.outcome, l.created_at
+                ta.agent_name AS target_agent, l.comment, l.outcome, l.created_at,
+                l.sketch_id, l.`cursor`, l.revision, l.resume_token, l.reject_reason,
+                l.affordance_id, l.request_seq
          FROM __DB__.agent_log l
          LEFT JOIN __DB__.agent a ON a.id = l.agent_id'
         . logs_target_joins() . '
@@ -265,6 +266,13 @@ function logs_agent(string $database): string
             $rows[$i]['when'] = stamp((string) $row['created_at']);
             $rows[$i]['tick'] = (string) $row['sim_tick'];
             $rows[$i]['generation'] = (string) $row['generation'];
+            $rows[$i]['sketch_id'] = $row['sketch_id'] === null ? '' : (string) $row['sketch_id'];
+            $rows[$i]['cursor'] = $row['cursor'] === null ? '' : (string) $row['cursor'];
+            $rows[$i]['revision'] = $row['revision'] === null ? '' : (string) $row['revision'];
+            $rows[$i]['resume_token'] = $row['resume_token'] === null ? '' : (string) $row['resume_token'];
+            $rows[$i]['reject_reason'] = $row['reject_reason'] === null ? '' : (string) $row['reject_reason'];
+            $rows[$i]['affordance_id'] = $row['affordance_id'] === null ? '' : (string) $row['affordance_id'];
+            $rows[$i]['request_seq'] = $row['request_seq'] === null ? '' : (string) $row['request_seq'];
         }
     }
     return logs_table($rows, [
@@ -278,24 +286,54 @@ function logs_agent(string $database): string
         'target' => 'Target',
         'comment' => 'Comment',
         'outcome' => 'Outcome',
+        'sketch_id' => 'Sketch',
+        'cursor' => 'Cursor',
+        'revision' => 'Revision',
+        'resume_token' => 'Token',
+        'reject_reason' => 'Reject',
+        'affordance_id' => 'Affordance',
+        'request_seq' => 'Request',
     ]);
+}
+
+function logs_name(?string $name, mixed $id): string
+{
+    if ($name !== null && $name !== '') {
+        return $name;
+    }
+    if ($id === null || $id === '') {
+        return '';
+    }
+    return (string) $id;
 }
 
 function logs_communication(string $database): string
 {
     $rows = logs_rows(
         $database,
-        'SELECT l.event_kind, l.user_id, u.username, l.created_at
+        'SELECT l.event_kind, l.user_id, u.username, l.agent_id, a.agent_name,
+                l.family_id, f.family_name, l.created_at
          FROM __DB__.communication_log l
          LEFT JOIN core.users u ON u.id = l.user_id
+         LEFT JOIN __DB__.agent a ON a.id = l.agent_id
+         LEFT JOIN __DB__.family f ON f.id = l.family_id
          ORDER BY l.id DESC
          LIMIT ' . LOG_ROWS
     );
     if (is_array($rows)) {
         foreach ($rows as $i => $row) {
-            $rows[$i]['who'] = $row['username'] !== null && $row['username'] !== ''
-                ? (string) $row['username']
-                : ($row['user_id'] === null ? '' : (string) $row['user_id']);
+            $rows[$i]['who'] = logs_name(
+                $row['username'] === null ? null : (string) $row['username'],
+                $row['user_id']
+            );
+            $rows[$i]['agent'] = logs_name(
+                $row['agent_name'] === null ? null : (string) $row['agent_name'],
+                $row['agent_id']
+            );
+            $rows[$i]['family'] = logs_name(
+                $row['family_name'] === null ? null : (string) $row['family_name'],
+                $row['family_id']
+            );
             $rows[$i]['when'] = stamp((string) $row['created_at']);
         }
     }
@@ -303,6 +341,8 @@ function logs_communication(string $database): string
         'when' => 'When',
         'event_kind' => 'Kind',
         'who' => 'User',
+        'agent' => 'Agent',
+        'family' => 'Family',
     ]);
 }
 

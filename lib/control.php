@@ -271,7 +271,7 @@ function control_agent_outcome(array $row): array
     return ['error' => '', 'notice' => 'The master finished the request.'];
 }
 
-function control_poll(int $catalogId, int $seconds, string $column): array
+function control_poll(int $catalogId, int $seconds, string $column, string $opcode = ''): array
 {
     if ($column !== 'opcode' && $column !== 'agent_opcode') {
         return ['error' => 'The control message could not be built. The catalog row was left unchanged.', 'notice' => ''];
@@ -286,6 +286,9 @@ function control_poll(int $catalogId, int $seconds, string $column): array
         $row = $stmt->get_result()->fetch_assoc();
         $stmt->close();
         if (!$row) {
+            if ($opcode === 'delete') {
+                return ['error' => '', 'notice' => 'The game was deleted.'];
+            }
             return ['error' => 'That game is no longer in the catalog.', 'notice' => ''];
         }
         if ($row[$column] === null) {
@@ -320,7 +323,7 @@ function control_finish(
     if ($resume) {
         session_write_close();
     }
-    $result = control_poll($catalogId, $seconds, control_column($opcode));
+    $result = control_poll($catalogId, $seconds, control_column($opcode), $opcode);
     if ($resume && session_status() !== PHP_SESSION_ACTIVE) {
         session_start();
     }

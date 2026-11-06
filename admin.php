@@ -157,6 +157,10 @@ if ($games === []) {
         $opcode = $game['opcode'] === null || $game['opcode'] === '' ? 'none' : $game['opcode'];
         $port = $game['published_port'] === null || $game['published_port'] === '' ? '' : (string) $game['published_port'];
         $assigned = (string) ($game['host_id'] ?? '');
+        $selectedHost = $assigned;
+        if ($selectedHost === '' && count($pairHosts) === 1) {
+            $selectedHost = (string) $pairHosts[0]['host_id'];
+        }
         $inner .= '<tr><td>' . h($game['game_name']);
         $inner .= '<span class="meta"><a href="/game-board.php?game=' . $id . '">Board</a>';
         $inner .= ' · <a href="/game-messages.php?game=' . $id . '">Messages</a></span></td>';
@@ -166,12 +170,12 @@ if ($games === []) {
         $inner .= '<td>' . h($opcode) . '</td><td>';
         $inner .= admin_row_form();
         $inner .= '<input type="hidden" name="id" value="' . $id . '">';
-        $inner .= control_host_select(admin_host_choices($pairHosts, $assigned), 'game_host_' . $id, $assigned);
+        $inner .= control_host_select(admin_host_choices($pairHosts, $assigned), 'game_host_' . $id, $selectedHost);
         $inner .= '<div class="actions">';
         $inner .= '<button type="submit" name="action" value="start_game">Start</button>';
         $inner .= '<button type="submit" name="action" value="stop_game">Stop</button>';
         $inner .= '<button type="submit" name="action" value="restart_game">Restart</button>';
-        $inner .= '<button type="submit" name="action" value="delete_game">Delete</button>';
+        $inner .= '<button type="submit" name="action" value="delete_game" formnovalidate>Delete</button>';
         $inner .= '</div></form></td></tr>';
     }
     $inner .= '</tbody></table>';
@@ -631,12 +635,27 @@ function admin_opcode(array $me, string $action): array
     }
     $assigned = (string) ($game['host_id'] ?? '');
     $posted = trim((string) ($_POST['host_id'] ?? ''));
-    if ($assigned === '' || $posted !== $assigned) {
-        return admin_fail('This game is supervised by a different host.');
-    }
-    $target = control_host_row($assigned);
-    if ($target === null) {
-        return admin_fail('That host has no control address.');
+    /* A failed create never publishes host_id. Delete still goes to a
+     * master that is supervising; the frame carries no host id. */
+    if ($opcode === 'delete' && $assigned === '') {
+        $target = null;
+        foreach (control_hosts('pair_supervise') as $host) {
+            if ((string) $host['host_id'] === $posted) {
+                $target = $host;
+                break;
+            }
+        }
+        if ($target === null) {
+            return admin_fail('Choose a game host that is supervising.');
+        }
+    } else {
+        if ($assigned === '' || $posted !== $assigned) {
+            return admin_fail('This game is supervised by a different host.');
+        }
+        $target = control_host_row($assigned);
+        if ($target === null) {
+            return admin_fail('That host has no control address.');
+        }
     }
     $db = db();
     $db->begin_transaction();
