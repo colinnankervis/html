@@ -237,12 +237,15 @@ function logs_agent(string $database): string
     $rows = logs_rows(
         $database,
         'SELECT l.sim_tick, l.generation, l.world_version, l.agent_version, l.event_kind,
-                l.agent_id, a.agent_name, l.action, l.command, l.target, l.target_kind,
+                l.agent_id, a.agent_name, l.family_id, f.family_name,
+                l.caste_id, c.caste_type, c.ordinal, l.action, l.command, l.target, l.target_kind,
                 tu.username AS target_user, ta.agent_name AS target_agent, l.comment,
                 l.outcome, l.created_at, l.sketch_id, l.`cursor`, l.revision,
                 l.resume_token, l.reject_reason, l.affordance_id, l.request_seq
          FROM __DB__.agent_log l
-         LEFT JOIN __DB__.agent a ON a.id = l.agent_id'
+         LEFT JOIN __DB__.agent a ON a.id = l.agent_id
+         LEFT JOIN __DB__.family f ON f.id = l.family_id
+         LEFT JOIN __DB__.caste c ON c.id = l.caste_id'
         . logs_target_joins() . '
          ORDER BY l.id DESC
          LIMIT ' . LOG_ROWS
@@ -251,10 +254,19 @@ function logs_agent(string $database): string
         foreach ($rows as $i => $row) {
             if ($row['agent_name'] !== null && $row['agent_name'] !== '') {
                 $rows[$i]['agent'] = (string) $row['agent_name'];
+            } elseif ($row['family_name'] !== null && $row['family_name'] !== '') {
+                $rows[$i]['agent'] = (string) $row['family_name'];
             } elseif ($row['agent_id'] === null) {
                 $rows[$i]['agent'] = '';
             } else {
                 $rows[$i]['agent'] = (string) $row['agent_id'];
+            }
+            if ($row['caste_type'] !== null && $row['caste_type'] !== ''
+                && $row['ordinal'] !== null && (int) $row['ordinal'] >= 1) {
+                $rows[$i]['caste'] = (string) $row['caste_type'] . '-'
+                    . (string) (int) $row['ordinal'];
+            } else {
+                $rows[$i]['caste'] = '';
             }
             $rows[$i]['command'] = $row['command'] === null ? '' : (string) $row['command'];
             $rows[$i]['target'] = logs_target_label(
@@ -281,10 +293,11 @@ function logs_agent(string $database): string
     return logs_table($rows, [
         'when' => 'When',
         'tick' => 'Tick',
-        'generation' => 'Generation',
+        'generation' => 'Gen',
         'world_version' => 'World',
-        'agent_version' => 'Agent version',
+        'agent_version' => 'Ver',
         'agent' => 'Agent',
+        'caste' => 'Caste',
         'event_kind' => 'Kind',
         'action' => 'Action',
         'command' => 'Command',
