@@ -7,8 +7,6 @@ require __DIR__ . '/lib/forum.php';
 const LOG_ROWS = 200;
 /* PROTO_AGENT_ACTOR_BASE. An agent actor id is this plus agent.id. */
 const AGENT_ACTOR_BASE = 2147483648;
-/* PROTO_FAMILY_ACTOR_BASE. Family accounts sit below the agent band. */
-const FAMILY_ACTOR_BASE = 1073741824;
 /* PROTO_PLAYER_OBJECT_BASE. A body id is this plus the account id. */
 const PLAYER_OBJECT_BASE = 4294967296;
 
@@ -127,8 +125,8 @@ function logs_qual(string $database): ?string
 function logs_target_joins(): string
 {
     $body = PLAYER_OBJECT_BASE;
-    $playerEnd = $body + FAMILY_ACTOR_BASE;
     $agentStart = $body + AGENT_ACTOR_BASE;
+    $playerEnd = $agentStart;
     $agentEnd = $body * 2;
     return " LEFT JOIN core.users tu"
         . " ON l.target REGEXP '^[0-9]+$'"
@@ -237,14 +235,13 @@ function logs_agent(string $database): string
     $rows = logs_rows(
         $database,
         'SELECT l.sim_tick, l.generation, l.world_version, l.agent_version, l.event_kind,
-                l.agent_id, a.agent_name, l.family_id, f.family_name,
+                l.agent_id, a.agent_name,
                 l.caste_id, c.caste_type, c.ordinal, l.action, l.command, l.target, l.target_kind,
                 tu.username AS target_user, ta.agent_name AS target_agent, l.comment,
                 l.outcome, l.created_at, l.sketch_id, l.`cursor`, l.revision,
                 l.resume_token, l.reject_reason, l.affordance_id, l.request_seq
          FROM __DB__.agent_log l
          LEFT JOIN __DB__.agent a ON a.id = l.agent_id
-         LEFT JOIN __DB__.family f ON f.id = l.family_id
          LEFT JOIN __DB__.caste c ON c.id = l.caste_id'
         . logs_target_joins() . '
          ORDER BY l.id DESC
@@ -254,8 +251,6 @@ function logs_agent(string $database): string
         foreach ($rows as $i => $row) {
             if ($row['agent_name'] !== null && $row['agent_name'] !== '') {
                 $rows[$i]['agent'] = (string) $row['agent_name'];
-            } elseif ($row['family_name'] !== null && $row['family_name'] !== '') {
-                $rows[$i]['agent'] = (string) $row['family_name'];
             } elseif ($row['agent_id'] === null) {
                 $rows[$i]['agent'] = '';
             } else {
@@ -330,11 +325,10 @@ function logs_communication(string $database): string
     $rows = logs_rows(
         $database,
         'SELECT l.event_kind, l.user_id, u.username, l.agent_id, a.agent_name,
-                l.family_id, f.family_name, l.created_at
+                l.created_at
          FROM __DB__.communication_log l
          LEFT JOIN core.users u ON u.id = l.user_id
          LEFT JOIN __DB__.agent a ON a.id = l.agent_id
-         LEFT JOIN __DB__.family f ON f.id = l.family_id
          ORDER BY l.id DESC
          LIMIT ' . LOG_ROWS
     );
@@ -348,10 +342,6 @@ function logs_communication(string $database): string
                 $row['agent_name'] === null ? null : (string) $row['agent_name'],
                 $row['agent_id']
             );
-            $rows[$i]['family'] = logs_name(
-                $row['family_name'] === null ? null : (string) $row['family_name'],
-                $row['family_id']
-            );
             $rows[$i]['when'] = stamp((string) $row['created_at']);
         }
     }
@@ -360,7 +350,6 @@ function logs_communication(string $database): string
         'event_kind' => 'Kind',
         'who' => 'User',
         'agent' => 'Agent',
-        'family' => 'Family',
     ]);
 }
 
