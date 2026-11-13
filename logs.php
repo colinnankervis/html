@@ -101,6 +101,8 @@ function logs_game_pane(?array $selected): string
     $html = '<div id="game-logs">';
     $html .= '<h2>' . h($name) . '</h2>';
     $html .= logs_card('Active players', logs_players($database));
+    $html .= logs_card('Agent host', logs_host($database));
+    $html .= logs_card('Active agents', logs_agents($database));
     $html .= logs_card('Communication log', logs_communication($database));
     $html .= logs_card('Agent log', logs_agent($database));
     $html .= logs_card('Simulation log', logs_simulation($database));
@@ -227,6 +229,114 @@ function logs_players(string $database): string
         'expires' => 'Expires',
         'keeps' => 'Non-expiring',
         'when' => 'Started',
+    ]);
+}
+
+/* Full host grid, then every caste. An empty slot leaves caste,
+ * script, and agent blank. An unplaced caste leaves worker and slot blank.
+ * key_hash is not selected.
+ */
+function logs_host(string $database): string
+{
+    $slots = logs_rows(
+        $database,
+        'SELECT w.worker_name, w.slot, c.display_name, w.script,
+                a.agent_name, w.updated_at
+         FROM __DB__.worker_slot w
+         LEFT JOIN __DB__.caste c ON c.id = w.caste_id
+         LEFT JOIN __DB__.agent a ON a.id = c.agent_id
+         ORDER BY w.worker_name, w.slot
+         LIMIT ' . LOG_ROWS
+    );
+    if (is_array($slots)) {
+        foreach ($slots as $i => $row) {
+            $slots[$i]['worker'] = (string) $row['worker_name'];
+            $slots[$i]['slot'] = (string) $row['slot'];
+            $slots[$i]['caste'] = $row['display_name'] !== null ? (string) $row['display_name'] : '';
+            $slots[$i]['script'] = $row['script'] !== null ? (string) $row['script'] : '';
+            $slots[$i]['agent'] = $row['agent_name'] !== null && $row['agent_name'] !== ''
+                ? (string) $row['agent_name']
+                : '';
+            $slots[$i]['since'] = stamp((string) $row['updated_at']);
+        }
+    }
+    $castes = logs_rows(
+        $database,
+        'SELECT c.display_name, a.agent_name, c.id, c.caste_type,
+                w.worker_name, w.slot
+         FROM __DB__.caste c
+         JOIN __DB__.agent a ON a.id = c.agent_id
+         LEFT JOIN __DB__.worker_slot w ON w.caste_id = c.id
+         ORDER BY a.agent_name, c.caste_type, c.ordinal
+         LIMIT ' . LOG_ROWS
+    );
+    if (is_array($castes)) {
+        foreach ($castes as $i => $row) {
+            $castes[$i]['caste'] = $row['display_name'] !== null ? (string) $row['display_name'] : '';
+            $castes[$i]['agent'] = $row['agent_name'] !== null && $row['agent_name'] !== ''
+                ? (string) $row['agent_name']
+                : '';
+            $castes[$i]['id'] = (string) $row['id'];
+            $castes[$i]['script'] = (string) $row['caste_type'];
+            $castes[$i]['worker'] = $row['worker_name'] !== null ? (string) $row['worker_name'] : '';
+            $castes[$i]['slot'] = $row['slot'] !== null ? (string) $row['slot'] : '';
+        }
+    }
+    return '<p class="meta">Slots</p>'
+        . logs_table($slots, [
+            'worker' => 'Worker',
+            'slot' => 'Slot',
+            'caste' => 'Caste',
+            'script' => 'Script',
+            'agent' => 'Agent',
+            'since' => 'Since',
+        ])
+        . '<p class="meta">Castes</p>'
+        . logs_table($castes, [
+            'caste' => 'Caste',
+            'agent' => 'Agent',
+            'id' => 'Id',
+            'script' => 'Script',
+            'worker' => 'Worker',
+            'slot' => 'Slot',
+        ]);
+}
+
+/* Occupied worker slots. Empty grid rows are capacity and are omitted.
+ * display_name is caste_type-ordinal. key_hash is not selected.
+ */
+function logs_agents(string $database): string
+{
+    $rows = logs_rows(
+        $database,
+        'SELECT a.agent_name, c.display_name, w.script,
+                w.worker_name, w.slot, w.updated_at
+         FROM __DB__.worker_slot w
+         JOIN __DB__.caste c ON c.id = w.caste_id
+         JOIN __DB__.agent a ON a.id = c.agent_id
+         WHERE w.caste_id IS NOT NULL
+         ORDER BY w.worker_name, w.slot
+         LIMIT ' . LOG_ROWS
+    );
+    if (is_array($rows)) {
+        foreach ($rows as $i => $row) {
+            $rows[$i]['agent'] = $row['agent_name'] !== null && $row['agent_name'] !== ''
+                ? (string) $row['agent_name']
+                : '';
+            $rows[$i]['caste'] = $row['display_name'] !== null ? (string) $row['display_name'] : '';
+            $rows[$i]['script'] = $row['script'] !== null ? (string) $row['script'] : '';
+            $rows[$i]['worker'] = (string) $row['worker_name'];
+            $rows[$i]['slot'] = (string) $row['slot'];
+            $rows[$i]['since'] = stamp((string) $row['updated_at']);
+        }
+    }
+    return logs_table($rows, [
+        'agent' => 'Agent',
+        'caste' => 'Caste',
+        'script' => 'Script',
+        'worker' => 'Worker',
+        'slot' => 'Slot',
+        'since' => 'Since',
     ]);
 }
 

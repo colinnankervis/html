@@ -227,19 +227,6 @@ function profile_name(string $value): array
     return ['ok' => true, 'value' => $value];
 }
 
-/* Blank is stored as NULL. The text is x:<int> y:<int>. */
-function profile_spawn(string $value): array
-{
-    $value = trim($value);
-    if ($value === '') {
-        return ['ok' => true, 'value' => null];
-    }
-    if (strlen($value) > 64 || preg_match('/^x:-?[0-9]+ y:-?[0-9]+$/', $value) !== 1) {
-        return ['ok' => false, 'value' => null];
-    }
-    return ['ok' => true, 'value' => $value];
-}
-
 function mysql_absent(mysqli_sql_exception $e): bool
 {
     $code = (int) $e->getCode();

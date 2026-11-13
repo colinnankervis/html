@@ -89,27 +89,37 @@ if ($roster === []) {
 $inner .= '</section>';
 
 if ($roster !== []) {
-    $inner .= '<section class="card"><h2>Profiles</h2>';
-    $inner .= '<p class="context">The username stays the account name. An empty field clears that value. Spawn looks like x:12 y:34.</p>';
     if ($profiles['failed'] && $profiles['rows'] === []) {
-        $inner .= '<p>Profiles could not be read.</p>';
+        $inner .= '<section class="card"><h2>Profiles</h2>';
+        $inner .= '<p>Profiles could not be read.</p></section>';
     } elseif ($profiles['rows'] === []) {
-        $inner .= '<p>Profiles are not on these games yet.</p>';
+        $inner .= '<section class="card"><h2>Profiles</h2>';
+        $inner .= '<p>Profiles are not on these games yet.</p></section>';
     } else {
+        $byGame = [];
         foreach ($profiles['rows'] as $row) {
-            $suffix = (int) $row['catalog_id'] . '_' . (int) $row['user_id'];
-            $inner .= '<h2>' . h($row['game_name']) . ' · ' . h($row['username']) . '</h2>';
-            $inner .= players_form('save_player_profile');
-            $inner .= '<input type="hidden" name="user_id" value="' . (int) $row['user_id'] . '">';
-            $inner .= '<input type="hidden" name="catalog_id" value="' . (int) $row['catalog_id'] . '">';
-            $inner .= '<div class="field"><label for="display_' . $suffix . '">Display name</label>';
-            $inner .= '<input id="display_' . $suffix . '" name="display_name" maxlength="32" pattern="[A-Za-z][A-Za-z0-9_]{0,31}" value="' . h($row['display_name']) . '"></div>';
-            $inner .= '<div class="field"><label for="spawn_' . $suffix . '">Spawn</label>';
-            $inner .= '<input id="spawn_' . $suffix . '" name="spawn_location" maxlength="64" pattern="x:-?[0-9]+ y:-?[0-9]+" value="' . h($row['spawn_location']) . '"></div>';
-            $inner .= '<button type="submit">Save</button></form>';
+            $byGame[(int) $row['catalog_id']][] = $row;
+        }
+        foreach ($byGame as $gameRows) {
+            $inner .= '<section class="card"><h2>' . h((string) $gameRows[0]['game_name']) . '</h2>';
+            $inner .= '<p class="context">The username stays the account name. An empty display name clears that value. Belief Map is off unless the box is checked.</p>';
+            foreach ($gameRows as $row) {
+                $suffix = (int) $row['catalog_id'] . '_' . (int) $row['user_id'];
+                $inner .= '<h2>' . h($row['username']) . '</h2>';
+                $inner .= players_form('save_player_profile');
+                $inner .= '<input type="hidden" name="user_id" value="' . (int) $row['user_id'] . '">';
+                $inner .= '<input type="hidden" name="catalog_id" value="' . (int) $row['catalog_id'] . '">';
+                $inner .= '<div class="field"><label for="display_' . $suffix . '">Display name</label>';
+                $inner .= '<input id="display_' . $suffix . '" name="display_name" maxlength="32" pattern="[A-Za-z][A-Za-z0-9_]{0,31}" value="' . h($row['display_name']) . '"></div>';
+                $inner .= '<div class="field"><label for="belief_' . $suffix . '">Belief Map</label>';
+                $inner .= '<input type="hidden" name="belief_map" value="0">';
+                $inner .= '<input id="belief_' . $suffix . '" type="checkbox" name="belief_map" value="1"'
+                    . ((int) $row['belief_map'] === 1 ? ' checked' : '') . '></div>';
+                $inner .= '<button type="submit">Save</button></form>';
+            }
+            $inner .= '</section>';
         }
     }
-    $inner .= '</section>';
 }
 
 if (is_hx()) {
@@ -343,7 +353,7 @@ function players_profiles(array $roster): array
     foreach ($byDb as $database => $rows) {
         try {
             $listed = db()->query(
-                'SELECT user_id, display_name, spawn_location FROM ' . forum_qual($database)
+                'SELECT user_id, display_name, belief_map FROM ' . forum_qual($database)
                 . '.player_profile'
             )->fetch_all(MYSQLI_ASSOC);
         } catch (mysqli_sql_exception $e) {
@@ -365,7 +375,7 @@ function players_profiles(array $roster): array
                 'user_id' => (int) $row['user_id'],
                 'username' => (string) $row['username'],
                 'display_name' => $profile === null ? '' : (string) ($profile['display_name'] ?? ''),
-                'spawn_location' => $profile === null ? '' : (string) ($profile['spawn_location'] ?? ''),
+                'belief_map' => $profile === null ? 0 : (int) ($profile['belief_map'] ?? 0),
             ];
         }
     }
@@ -384,12 +394,12 @@ function players_save_profile(array $me): array
     $catalogId = (int) $game['id'];
     $database = (string) $game['database_name'];
     $name = profile_name((string) ($_POST['display_name'] ?? ''));
-    $spawn = profile_spawn((string) ($_POST['spawn_location'] ?? ''));
+    $belief = (string) ($_POST['belief_map'] ?? '0');
     if (!$name['ok']) {
         return ['error' => 'Use a display name that starts with a letter, or leave it blank.', 'notice' => ''];
     }
-    if (!$spawn['ok']) {
-        return ['error' => 'Use a spawn like x:12 y:34, or leave it blank.', 'notice' => ''];
+    if ($belief !== '0' && $belief !== '1') {
+        return ['error' => 'Belief Map is on or off.', 'notice' => ''];
     }
     $stmt = db()->prepare(
         'SELECT member_role FROM core.membership WHERE user_id = ? AND catalog_id = ?'
@@ -402,7 +412,7 @@ function players_save_profile(array $me): array
         return ['error' => 'That account is not on ' . $game['game_name'] . '.', 'notice' => ''];
     }
     $display = $name['value'];
-    $place = $spawn['value'];
+    $flag = (int) $belief;
     $qual = forum_qual($database);
     $db = db();
     $db->begin_transaction();
@@ -413,16 +423,16 @@ function players_save_profile(array $me): array
     $stmt->close();
     if ($existing) {
         $stmt = $db->prepare(
-            'UPDATE ' . $qual . '.player_profile SET spawn_location = ?, display_name = ? WHERE user_id = ?'
+            'UPDATE ' . $qual . '.player_profile SET display_name = ?, belief_map = ? WHERE user_id = ?'
         );
-        $stmt->bind_param('ssi', $place, $display, $userId);
+        $stmt->bind_param('sii', $display, $flag, $userId);
         $stmt->execute();
         $stmt->close();
-    } elseif ($display !== null || $place !== null) {
+    } elseif ($display !== null || $flag === 1) {
         $stmt = $db->prepare(
-            'INSERT INTO ' . $qual . '.player_profile (user_id, spawn_location, display_name) VALUES (?, ?, ?)'
+            'INSERT INTO ' . $qual . '.player_profile (user_id, display_name, belief_map) VALUES (?, ?, ?)'
         );
-        $stmt->bind_param('iss', $userId, $place, $display);
+        $stmt->bind_param('isi', $userId, $display, $flag);
         $stmt->execute();
         $stmt->close();
     }
