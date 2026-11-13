@@ -105,6 +105,7 @@ function logs_game_pane(?array $selected): string
     $html .= logs_card('Active agents', logs_agents($database));
     $html .= logs_card('Communication log', logs_communication($database));
     $html .= logs_card('Agent log', logs_agent($database));
+    $html .= logs_card('Message log', logs_message($database));
     $html .= logs_card('Simulation log', logs_simulation($database));
     $html .= logs_card('Simulation trace', logs_trace($database));
     $html .= '</div>';
@@ -337,6 +338,30 @@ function logs_agents(string $database): string
         'worker' => 'Worker',
         'slot' => 'Slot',
         'since' => 'Since',
+    ]);
+}
+
+function logs_message(string $database): string
+{
+    $rows = logs_rows(
+        $database,
+        'SELECT event_kind, team_id, detail, created_at
+         FROM __DB__.message_log
+         ORDER BY id DESC
+         LIMIT ' . LOG_ROWS
+    );
+    if (is_array($rows)) {
+        foreach ($rows as $i => $row) {
+            $rows[$i]['when'] = stamp((string) $row['created_at']);
+            $rows[$i]['team'] = $row['team_id'] === null ? '' : (string) $row['team_id'];
+            $rows[$i]['detail'] = $row['detail'] === null ? '' : (string) $row['detail'];
+        }
+    }
+    return logs_table($rows, [
+        'when' => 'When',
+        'event_kind' => 'Kind',
+        'team' => 'Team',
+        'detail' => 'Detail',
     ]);
 }
 

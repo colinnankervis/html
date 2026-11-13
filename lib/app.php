@@ -395,6 +395,7 @@ function layout_open(array $user, string $active): void
     $role = role_name($user);
     $players = $active === 'players' ? ' aria-current="page"' : '';
     $agents = $active === 'agents' ? ' aria-current="page"' : '';
+    $teams = $active === 'teams' ? ' aria-current="page"' : '';
     $board = $active === 'board' ? ' aria-current="page"' : '';
     $messages = $active === 'messages' ? ' aria-current="page"' : '';
     $logs = $active === 'logs' ? ' aria-current="page"' : '';
@@ -407,6 +408,7 @@ function layout_open(array $user, string $active): void
     if (manages_players($user)) {
         echo '<a href="/players.php"' . $players . '>Players</a>';
         echo '<a href="/agents.php"' . $agents . '>Agents</a>';
+        echo '<a href="/teams.php"' . $teams . '>Teams</a>';
     }
     echo '<a href="/board.php"' . $board . '>Message board</a>';
     echo '<a href="/messages.php"' . $messages . '>Private messages</a>';

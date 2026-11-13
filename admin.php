@@ -48,7 +48,7 @@ $games = db()->query(
      FROM core.catalog
      ORDER BY game_name'
 )->fetch_all(MYSQLI_ASSOC);
-$pairHosts = control_hosts('pair_supervise');
+$coreHosts = control_hosts('core_daemons_supervise');
 $agentHosts = control_hosts('agent_supervise');
 
 $inner = '<h1>Admin</h1>';
@@ -75,10 +75,10 @@ $inner .= '<div class="field"><label for="game_name">Game name</label><input id=
 $inner .= '<div class="field"><label for="database_name">Database name</label><input id="database_name" name="database_name" maxlength="32"></div>';
 $inner .= '<div class="field"><label for="config_name">Config name</label><input id="config_name" name="config_name" maxlength="32"></div>';
 $inner .= '<p class="meta">Database and config names match the game name when left blank.</p>';
-if ($pairHosts === []) {
+if ($coreHosts === []) {
     $inner .= '<p>No game host has registered in the last minute.</p>';
 } else {
-    $inner .= control_host_select($pairHosts, 'create_game_host');
+    $inner .= control_host_select($coreHosts, 'create_game_host');
 }
 $inner .= '<button class="primary" type="submit">Create game</button></form></section>';
 $inner .= '</div>';
@@ -158,8 +158,8 @@ if ($games === []) {
         $port = $game['published_port'] === null || $game['published_port'] === '' ? '' : (string) $game['published_port'];
         $assigned = (string) ($game['host_id'] ?? '');
         $selectedHost = $assigned;
-        if ($selectedHost === '' && count($pairHosts) === 1) {
-            $selectedHost = (string) $pairHosts[0]['host_id'];
+        if ($selectedHost === '' && count($coreHosts) === 1) {
+            $selectedHost = (string) $coreHosts[0]['host_id'];
         }
         $inner .= '<tr><td>' . h($game['game_name']);
         $inner .= '<span class="meta"><a href="/game-board.php?game=' . $id . '">Board</a>';
@@ -170,7 +170,7 @@ if ($games === []) {
         $inner .= '<td>' . h($opcode) . '</td><td>';
         $inner .= admin_row_form();
         $inner .= '<input type="hidden" name="id" value="' . $id . '">';
-        $inner .= control_host_select(admin_host_choices($pairHosts, $assigned), 'game_host_' . $id, $selectedHost);
+        $inner .= control_host_select(admin_host_choices($coreHosts, $assigned), 'game_host_' . $id, $selectedHost);
         $inner .= '<div class="actions">';
         $inner .= '<button type="submit" name="action" value="start_game">Start</button>';
         $inner .= '<button type="submit" name="action" value="stop_game">Stop</button>';
@@ -554,7 +554,7 @@ function admin_create_game(array $me): array
     }
     $hostId = trim((string) ($_POST['host_id'] ?? ''));
     $target = null;
-    foreach (control_hosts('pair_supervise') as $host) {
+    foreach (control_hosts('core_daemons_supervise') as $host) {
         if ((string) $host['host_id'] === $hostId) {
             $target = $host;
             break;
@@ -639,7 +639,7 @@ function admin_opcode(array $me, string $action): array
      * master that is supervising; the frame carries no host id. */
     if ($opcode === 'delete' && $assigned === '') {
         $target = null;
-        foreach (control_hosts('pair_supervise') as $host) {
+        foreach (control_hosts('core_daemons_supervise') as $host) {
             if ((string) $host['host_id'] === $posted) {
                 $target = $host;
                 break;

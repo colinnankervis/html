@@ -83,6 +83,7 @@ function control_opcode(string $name): int
         'start-agent' => 10,
         'stop-agent' => 11,
         'restart-agent' => 12,
+        'reload-teams' => 13,
         default => 0,
     };
 }
@@ -105,11 +106,11 @@ function control_column(string $opcode): string
     return control_agent_opcode($opcode) ? 'agent_opcode' : 'opcode';
 }
 
-/* flag is pair_supervise or agent_supervise. A host is listed while its
- * heartbeat is newer than one minute. */
+/* flag is core_daemons_supervise or agent_supervise. A host is listed
+ * while its heartbeat is newer than one minute. */
 function control_hosts(string $flag): array
 {
-    if ($flag !== 'pair_supervise' && $flag !== 'agent_supervise') {
+    if ($flag !== 'core_daemons_supervise' && $flag !== 'agent_supervise') {
         return [];
     }
     $sql = 'SELECT host_id, display_name, address, control_port FROM core.hosts '
