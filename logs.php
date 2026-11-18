@@ -243,7 +243,7 @@ function logs_host(string $database): string
 {
     $slots = logs_rows(
         $database,
-        'SELECT w.worker_name, w.slot, c.display_name, w.script,
+        'SELECT w.worker_name, w.slot, w.think_hz, c.display_name, w.script,
                 a.agent_name, w.updated_at
          FROM __DB__.worker_slot w
          LEFT JOIN __DB__.caste c ON c.id = w.caste_id
@@ -255,6 +255,7 @@ function logs_host(string $database): string
         foreach ($slots as $i => $row) {
             $slots[$i]['worker'] = (string) $row['worker_name'];
             $slots[$i]['slot'] = (string) $row['slot'];
+            $slots[$i]['rate'] = (string) $row['think_hz'];
             $slots[$i]['caste'] = $row['display_name'] !== null ? (string) $row['display_name'] : '';
             $slots[$i]['script'] = $row['script'] !== null ? (string) $row['script'] : '';
             $slots[$i]['agent'] = $row['agent_name'] !== null && $row['agent_name'] !== ''
@@ -265,7 +266,7 @@ function logs_host(string $database): string
     }
     $castes = logs_rows(
         $database,
-        'SELECT c.display_name, a.agent_name, c.id, c.caste_type,
+        'SELECT c.display_name, a.agent_name, c.id, c.caste_type, c.think_hz,
                 w.worker_name, w.slot
          FROM __DB__.caste c
          JOIN __DB__.agent a ON a.id = c.agent_id
@@ -281,6 +282,7 @@ function logs_host(string $database): string
                 : '';
             $castes[$i]['id'] = (string) $row['id'];
             $castes[$i]['script'] = (string) $row['caste_type'];
+            $castes[$i]['rate'] = (string) $row['think_hz'];
             $castes[$i]['worker'] = $row['worker_name'] !== null ? (string) $row['worker_name'] : '';
             $castes[$i]['slot'] = $row['slot'] !== null ? (string) $row['slot'] : '';
         }
@@ -289,6 +291,7 @@ function logs_host(string $database): string
         . logs_table($slots, [
             'worker' => 'Worker',
             'slot' => 'Slot',
+            'rate' => 'Rate',
             'caste' => 'Caste',
             'script' => 'Script',
             'agent' => 'Agent',
@@ -300,6 +303,7 @@ function logs_host(string $database): string
             'agent' => 'Agent',
             'id' => 'Id',
             'script' => 'Script',
+            'rate' => 'Rate',
             'worker' => 'Worker',
             'slot' => 'Slot',
         ]);
@@ -313,7 +317,7 @@ function logs_agents(string $database): string
     $rows = logs_rows(
         $database,
         'SELECT a.agent_name, c.display_name, w.script,
-                w.worker_name, w.slot, w.updated_at
+                w.worker_name, w.slot, w.think_hz, w.updated_at
          FROM __DB__.worker_slot w
          JOIN __DB__.caste c ON c.id = w.caste_id
          JOIN __DB__.agent a ON a.id = c.agent_id
@@ -330,6 +334,7 @@ function logs_agents(string $database): string
             $rows[$i]['script'] = $row['script'] !== null ? (string) $row['script'] : '';
             $rows[$i]['worker'] = (string) $row['worker_name'];
             $rows[$i]['slot'] = (string) $row['slot'];
+            $rows[$i]['rate'] = (string) $row['think_hz'];
             $rows[$i]['since'] = stamp((string) $row['updated_at']);
         }
     }
@@ -339,6 +344,7 @@ function logs_agents(string $database): string
         'script' => 'Script',
         'worker' => 'Worker',
         'slot' => 'Slot',
+        'rate' => 'Rate',
         'since' => 'Since',
     ]);
 }
