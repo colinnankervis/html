@@ -105,9 +105,11 @@ function logs_game_pane(?array $selected): string
     $html .= logs_card('Active agents', logs_agents($database));
     $html .= logs_card('Communication log', logs_communication($database));
     $html .= logs_card('Agent log', logs_agent($database));
+    $html .= logs_card('Agent error log', logs_agent_error($database));
     $html .= logs_card('Message log', logs_message($database));
     $html .= logs_card('Simulation log', logs_simulation($database));
     $html .= logs_card('Simulation trace', logs_trace($database));
+    $html .= logs_card('Admin log', logs_admin($database));
     $html .= '</div>';
     return $html;
 }
@@ -444,6 +446,77 @@ function logs_agent(string $database): string
     ]);
 }
 
+/* Non-decision rows. Actor is the mind and entity is the body.
+ * Both stay blank when the row names no unit.
+ */
+function logs_agent_error(string $database): string
+{
+    $rows = logs_rows(
+        $database,
+        'SELECT l.sim_tick, l.generation, l.world_version, l.agent_version, l.event_kind,
+                l.agent_id, a.agent_name,
+                l.caste_id, c.caste_type, c.ordinal,
+                l.actor_id, l.entity_id, l.action, l.target,
+                tu.username AS target_user, ta.agent_name AS target_agent,
+                l.comment, l.outcome, l.created_at
+         FROM __DB__.agent_error_log l
+         LEFT JOIN __DB__.agent a ON a.id = l.agent_id
+         LEFT JOIN __DB__.caste c ON c.id = l.caste_id'
+        . logs_target_joins() . '
+         ORDER BY l.id DESC
+         LIMIT ' . LOG_ROWS
+    );
+    if (is_array($rows)) {
+        foreach ($rows as $i => $row) {
+            if ($row['agent_name'] !== null && $row['agent_name'] !== '') {
+                $rows[$i]['agent'] = (string) $row['agent_name'];
+            } elseif ($row['agent_id'] === null) {
+                $rows[$i]['agent'] = '';
+            } else {
+                $rows[$i]['agent'] = (string) $row['agent_id'];
+            }
+            if ($row['caste_type'] !== null && $row['caste_type'] !== ''
+                && $row['ordinal'] !== null && (int) $row['ordinal'] >= 1) {
+                $rows[$i]['caste'] = (string) $row['caste_type'] . '-'
+                    . (string) (int) $row['ordinal'];
+            } else {
+                $rows[$i]['caste'] = '';
+            }
+            $rows[$i]['actor_id'] = logs_blank($row['actor_id']);
+            $rows[$i]['entity_id'] = logs_blank($row['entity_id']);
+            $rows[$i]['target'] = logs_target_label(
+                $row['target'] === null ? null : (string) $row['target'],
+                $row['target_user'] === null ? null : (string) $row['target_user'],
+                $row['target_agent'] === null ? null : (string) $row['target_agent'],
+                null
+            );
+            $rows[$i]['comment'] = $row['comment'] === null ? '' : (string) $row['comment'];
+            $rows[$i]['outcome'] = $row['outcome'] === null ? '' : (string) $row['outcome'];
+            $rows[$i]['when'] = stamp((string) $row['created_at']);
+            $rows[$i]['tick'] = (string) $row['sim_tick'];
+            $rows[$i]['generation'] = (string) $row['generation'];
+            $rows[$i]['world_version'] = $row['world_version'] === null ? '' : (string) $row['world_version'];
+            $rows[$i]['agent_version'] = $row['agent_version'] === null ? '' : (string) $row['agent_version'];
+        }
+    }
+    return logs_table($rows, [
+        'when' => 'When',
+        'tick' => 'Tick',
+        'generation' => 'Gen',
+        'world_version' => 'World',
+        'agent_version' => 'Ver',
+        'agent' => 'Agent',
+        'caste' => 'Caste',
+        'actor_id' => 'Actor',
+        'entity_id' => 'Entity',
+        'event_kind' => 'Kind',
+        'action' => 'Action',
+        'target' => 'Target',
+        'comment' => 'Comment',
+        'outcome' => 'Outcome',
+    ]);
+}
+
 function logs_name(?string $name, mixed $id): string
 {
     if ($name !== null && $name !== '') {
@@ -492,15 +565,15 @@ function logs_simulation(string $database): string
 {
     $rows = logs_rows(
         $database,
-        'SELECT l.sim_tick, l.generation, l.world_version, l.event_kind, l.actor_user_id, u.username,
+        'SELECT l.sim_tick, l.generation, l.world_version, l.event_kind, l.actor_id, u.username,
                 a.agent_name, l.action, l.target, l.target_kind, tu.username AS target_user,
                 ta.agent_name AS target_agent, l.outcome, l.created_at
          FROM __DB__.simulation_log l
-         LEFT JOIN core.users u ON u.id = l.actor_user_id
+         LEFT JOIN core.users u ON u.id = l.actor_id
          LEFT JOIN __DB__.agent a
-           ON l.actor_user_id >= ' . AGENT_ACTOR_BASE . '
-          AND l.actor_user_id < ' . (AGENT_ACTOR_BASE * 2) . '
-          AND a.id = l.actor_user_id - ' . AGENT_ACTOR_BASE
+           ON l.actor_id >= ' . AGENT_ACTOR_BASE . '
+          AND l.actor_id < ' . (AGENT_ACTOR_BASE * 2) . '
+          AND a.id = l.actor_id - ' . AGENT_ACTOR_BASE
         . logs_target_joins() . '
          ORDER BY l.id DESC
          LIMIT ' . LOG_ROWS
@@ -511,10 +584,10 @@ function logs_simulation(string $database): string
                 $rows[$i]['who'] = (string) $row['username'];
             } elseif ($row['agent_name'] !== null && $row['agent_name'] !== '') {
                 $rows[$i]['who'] = (string) $row['agent_name'];
-            } elseif ($row['actor_user_id'] === null) {
+            } elseif ($row['actor_id'] === null) {
                 $rows[$i]['who'] = '';
             } else {
-                $rows[$i]['who'] = (string) $row['actor_user_id'];
+                $rows[$i]['who'] = (string) $row['actor_id'];
             }
             $rows[$i]['target'] = logs_target_label(
                 $row['target'] === null ? null : (string) $row['target'],
@@ -544,6 +617,35 @@ function logs_simulation(string $database): string
 function logs_blank(mixed $value): string
 {
     return $value === null ? '' : (string) $value;
+}
+
+function logs_admin(string $database): string
+{
+    $rows = logs_rows(
+        $database,
+        'SELECT process_name, region_name, current_occ, max_occ, threshold_pct, logged_at
+         FROM __DB__.admin_log
+         ORDER BY logged_at DESC, id DESC
+         LIMIT 50'
+    );
+    if (is_array($rows)) {
+        foreach ($rows as $i => $row) {
+            $rows[$i]['when'] = stamp((string) $row['logged_at']);
+            $rows[$i]['process_name'] = (string) $row['process_name'];
+            $rows[$i]['region_name'] = (string) $row['region_name'];
+            $rows[$i]['current_occ'] = (string) $row['current_occ'];
+            $rows[$i]['max_occ'] = (string) $row['max_occ'];
+            $rows[$i]['threshold_pct'] = (string) $row['threshold_pct'];
+        }
+    }
+    return logs_table($rows, [
+        'when' => 'When',
+        'process_name' => 'Process',
+        'region_name' => 'Region',
+        'current_occ' => 'Current',
+        'max_occ' => 'Max',
+        'threshold_pct' => 'Threshold',
+    ]);
 }
 
 function logs_trace(string $database): string
