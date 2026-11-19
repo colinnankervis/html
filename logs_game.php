@@ -322,10 +322,11 @@ function logs_agent(string $database): string
         $database,
         'SELECT l.sim_tick, l.generation, l.world_version, l.agent_version, l.event_kind,
                 l.agent_id, a.agent_name,
-                l.caste_id, c.caste_type, c.ordinal, l.action, l.command, l.target, l.target_kind,
+                l.caste_id, c.caste_type, c.ordinal,
+                l.actor_id, l.entity_id, l.action, l.command, l.target, l.target_kind,
                 tu.username AS target_user, ta.agent_name AS target_agent, l.comment,
                 l.outcome, l.created_at, l.sketch_id, l.`cursor`, l.revision,
-                l.resume_token, l.reject_reason, l.affordance_id, l.request_seq
+                l.reject_reason, l.affordance_id, l.request_seq
          FROM __DB__.agent_log l
          LEFT JOIN __DB__.agent a ON a.id = l.agent_id
          LEFT JOIN __DB__.caste c ON c.id = l.caste_id'
@@ -349,6 +350,8 @@ function logs_agent(string $database): string
             } else {
                 $rows[$i]['caste'] = '';
             }
+            $rows[$i]['actor_id'] = logs_blank($row['actor_id']);
+            $rows[$i]['entity_id'] = logs_blank($row['entity_id']);
             $rows[$i]['command'] = $row['command'] === null ? '' : (string) $row['command'];
             $rows[$i]['target'] = logs_target_label(
                 $row['target'] === null ? null : (string) $row['target'],
@@ -365,7 +368,6 @@ function logs_agent(string $database): string
             $rows[$i]['sketch_id'] = $row['sketch_id'] === null ? '' : (string) $row['sketch_id'];
             $rows[$i]['cursor'] = $row['cursor'] === null ? '' : (string) $row['cursor'];
             $rows[$i]['revision'] = $row['revision'] === null ? '' : (string) $row['revision'];
-            $rows[$i]['resume_token'] = $row['resume_token'] === null ? '' : (string) $row['resume_token'];
             $rows[$i]['reject_reason'] = $row['reject_reason'] === null ? '' : (string) $row['reject_reason'];
             $rows[$i]['affordance_id'] = $row['affordance_id'] === null ? '' : (string) $row['affordance_id'];
             $rows[$i]['request_seq'] = $row['request_seq'] === null ? '' : (string) $row['request_seq'];
@@ -379,19 +381,20 @@ function logs_agent(string $database): string
         'agent_version' => 'Ver',
         'agent' => 'Agent',
         'caste' => 'Caste',
+        'actor_id' => 'Actor',
+        'entity_id' => 'Entity',
         'event_kind' => 'Kind',
         'action' => 'Action',
         'command' => 'Command',
         'target' => 'Target',
-        'comment' => 'Comment',
-        'outcome' => 'Outcome',
         'sketch_id' => 'Sketch',
         'cursor' => 'Cursor',
         'revision' => 'Revision',
-        'resume_token' => 'Token',
         'reject_reason' => 'Reject',
         'affordance_id' => 'Affordance',
         'request_seq' => 'Request',
+        'comment' => 'Comment',
+        'outcome' => 'Outcome',
     ]);
 }
 
