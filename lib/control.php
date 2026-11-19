@@ -68,6 +68,97 @@ function control_key(): ?string
     return $raw;
 }
 
+const CONTROL_READ_CONFIG = 14;
+const CONTROL_CONF_MAX = 65536;
+
+function control_read_exact($socket, int $need): ?string
+{
+    $buf = '';
+    while (strlen($buf) < $need) {
+        $chunk = fread($socket, $need - strlen($buf));
+        if (!is_string($chunk) || $chunk === '') {
+            return null;
+        }
+        $buf .= $chunk;
+    }
+    return $buf;
+}
+
+/* One read of the game config from the master at $host:$port.
+ * catalog.host_id names that master. Null when the file is not
+ * returned. This does not set opcode. */
+function control_read_config(int $catalogId, string $host, int $port, int $actor): ?string
+{
+    $key = control_key();
+    if ($key === null || $actor < 1 || $catalogId < 1 || $port < 1 || $port > 65535
+        || filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4) === false) {
+        return null;
+    }
+    $payload = control_le64($catalogId)
+        . control_le16(0)
+        . control_le16(0)
+        . control_le16(0)
+        . control_le16(0)
+        . control_pad32('')
+        . control_pad32('')
+        . control_pad32('')
+        . control_pad32('')
+        . $key
+        . control_le64($actor);
+    if (strlen($payload) !== CONTROL_PAYLOAD_BYTES) {
+        return null;
+    }
+    $frame = control_le32(CONTROL_MAGIC)
+        . control_le16(CONTROL_VERSION)
+        . control_le16(CONTROL_READ_CONFIG)
+        . control_le32(CONTROL_PAYLOAD_BYTES)
+        . control_le32(0);
+    $errno = 0;
+    $errstr = '';
+    $socket = stream_socket_client(
+        'tcp://' . $host . ':' . $port,
+        $errno,
+        $errstr,
+        2,
+        STREAM_CLIENT_CONNECT
+    );
+    if ($socket === false) {
+        return null;
+    }
+    stream_set_timeout($socket, 2);
+    $bytes = $frame . $payload;
+    $sent = fwrite($socket, $bytes);
+    if ($sent !== strlen($bytes)) {
+        fclose($socket);
+        return null;
+    }
+    $header = control_read_exact($socket, 16);
+    if ($header === null) {
+        fclose($socket);
+        return null;
+    }
+    $fields = unpack('Vmagic/vversion/vtype/Vnbytes/Vreserved', $header);
+    if ($fields === false || $fields['magic'] !== CONTROL_MAGIC
+        || $fields['version'] !== CONTROL_VERSION
+        || $fields['type'] !== 0
+        || $fields['reserved'] !== 0
+        || $fields['nbytes'] > CONTROL_CONF_MAX) {
+        fclose($socket);
+        return null;
+    }
+    $body = '';
+    if ($fields['nbytes'] > 0) {
+        $got = control_read_exact($socket, $fields['nbytes']);
+        if ($got === null) {
+            fclose($socket);
+            return null;
+        }
+        $body = $got;
+    }
+    fclose($socket);
+    return $body;
+}
+
 function control_opcode(string $name): int
 {
     return match ($name) {

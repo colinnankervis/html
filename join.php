@@ -82,7 +82,7 @@ try {
     }
 
     $stmt = $db->prepare(
-        'SELECT database_name, state, opcode, published_port FROM core.catalog WHERE id = ?'
+        'SELECT game_name, database_name, state, opcode, published_port FROM core.catalog WHERE id = ?'
     );
     $stmt->bind_param('i', $catalogId);
     $stmt->execute();
@@ -100,8 +100,9 @@ try {
     }
 
     $database = (string) $game['database_name'];
-    if (!database_name_ok($database)) {
-        error_log('join catalog database name refused');
+    $gameName = (string) $game['game_name'];
+    if (!database_name_ok($database) || !ident_ok($gameName)) {
+        error_log('join catalog name refused');
         join_text(500, 'The panel cannot reach the database.');
     }
     $bind = join_bind_address();
@@ -142,7 +143,7 @@ try {
                 throw new RuntimeException('active player row was not updated');
             }
         }
-        audit($userId, $username, (string) $catalogId, 'join');
+        audit($userId, $username, $gameName, 'join');
         $db->commit();
     } catch (Throwable $e) {
         $db->rollback();

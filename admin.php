@@ -548,6 +548,9 @@ function admin_create_game(array $me): array
     } catch (mysqli_sql_exception $e) {
         $db->rollback();
         if ((int) $e->getCode() === 1062) {
+            if (str_contains($e->getMessage(), 'catalog_game_name')) {
+                return admin_fail('That game name is already in the catalog.');
+            }
             return admin_fail('That database name is already in the catalog.');
         }
         throw $e;
