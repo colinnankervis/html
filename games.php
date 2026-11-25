@@ -26,9 +26,11 @@ $password = $_POST['password'] ?? null;
 $usernameOk = is_string($username) && preg_match('/^[A-Za-z0-9]{1,20}$/', $username) === 1;
 $passwordOk = is_string($password) && $password !== '' && strlen($password) <= 20;
 if ($type !== 'application/x-www-form-urlencoded' || !$usernameOk || !$passwordOk) {
+    audit_denial(null, '-', '-', 'games', 'bad_request');
     games_text(400, 'bad request');
 }
 
+$userId = null;
 try {
     $db = db();
     $stmt = $db->prepare('SELECT id, password_hash FROM core.users WHERE username = ?');
@@ -38,6 +40,11 @@ try {
     $hash = $row['password_hash'] ?? DUMMY_HASH;
     $ok = password_verify($password, $hash) && $row;
     if (!$ok) {
+        if (!$row) {
+            audit_denial(null, $username, $username, 'games', 'unknown_user');
+        } else {
+            audit_denial((int) $row['id'], $username, $username, 'games', 'bad_password');
+        }
         games_text(403, 'denied');
     }
     $userId = (int) $row['id'];
@@ -64,9 +71,16 @@ try {
         $name = (string) $game['game_name'];
         if (preg_match('/^[1-9][0-9]*$/', $id) !== 1 || !ident_ok($name)) {
             error_log('games list row refused');
+            audit_denial($userId, $username, $username, 'games', 'error');
             games_text(500, 'The panel cannot reach the database.');
         }
         $lines[] = 'id ' . $id . ' name ' . $name;
+    }
+
+    try {
+        audit($userId, $username, '', 'games', 'ok', client_ip());
+    } catch (Throwable $e) {
+        error_log($e->getMessage());
     }
 
     http_response_code(200);
@@ -78,6 +92,8 @@ try {
 } catch (Throwable $e) {
     error_log($e->getMessage());
     if (!headers_sent()) {
+        $actor = is_string($username) && username_ok($username) ? $username : '-';
+        audit_denial($userId, $actor, $actor, 'games', 'error');
         games_text(500, 'The panel cannot reach the database.');
     }
 }

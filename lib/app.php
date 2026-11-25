@@ -7,8 +7,21 @@ if (basename($_SERVER['SCRIPT_FILENAME'] ?? '') === 'app.php') {
 }
 
 const HEARTBEAT_FRESH_SECONDS = 60;
-const DB_CNF = '/etc/gamed/gameweb.cnf';
-const GAMED_CONF = '/etc/gamed/gamed.conf';
+
+$app_cluster = getenv('CLUSTER_NAME');
+if (!is_string($app_cluster) || $app_cluster === '') {
+    $app_cluster = 'gamed';
+} elseif (preg_match('/^[A-Za-z0-9_-]+$/', $app_cluster) !== 1) {
+    $app_cluster = '';
+}
+if ($app_cluster === '') {
+    define('DB_CNF', '');
+    define('GAMED_CONF', '');
+} else {
+    define('DB_CNF', '/etc/' . $app_cluster . '/gameweb.cnf');
+    define('GAMED_CONF', '/etc/' . $app_cluster . '/' . $app_cluster . '.conf');
+}
+unset($app_cluster);
 const DUMMY_HASH = '$2y$12$/BeF0qo3QRVxU1FmHToSyOXqX5gGNBB.VSsUjnFrzAJTnJb/KYlw2';
 
 function app_session(): void
@@ -183,14 +196,35 @@ function role_name(array $user): string
     return (int) $user['application_admin'] === 1 ? 'Application admin' : 'Account';
 }
 
-function audit(int $userId, string $username, string $target, string $action): void
+function client_ip(): ?string
 {
-    $outcome = 'ok';
+    $raw = $_SERVER['REMOTE_ADDR'] ?? null;
+    if (!is_string($raw)) {
+        return null;
+    }
+    $ip = filter_var($raw, FILTER_VALIDATE_IP);
+    if (!is_string($ip)) {
+        return null;
+    }
+    return $ip;
+}
+
+function audit(?int $userId, string $username, string $target, string $action, string $outcome = 'ok', ?string $ip = null): void
+{
     $stmt = db()->prepare(
-        'INSERT INTO core.operator_audit (actor_user_id, actor, target, action, outcome) VALUES (?, ?, ?, ?, ?)'
+        'INSERT INTO core.operator_audit (actor_user_id, actor, target, action, outcome, ip) VALUES (?, ?, ?, ?, ?, ?)'
     );
-    $stmt->bind_param('issss', $userId, $username, $target, $action, $outcome);
+    $stmt->bind_param('isssss', $userId, $username, $target, $action, $outcome, $ip);
     $stmt->execute();
+}
+
+function audit_denial(?int $userId, string $username, string $target, string $action, string $outcome): void
+{
+    try {
+        audit($userId, $username, $target, $action, $outcome, client_ip());
+    } catch (Throwable $e) {
+        error_log($e->getMessage());
+    }
 }
 
 function username_ok(string $username): bool

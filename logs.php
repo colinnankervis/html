@@ -81,7 +81,7 @@ function logs_audit_card(): string
     $html = '<section class="card"><h2>Operator audit</h2>';
     try {
         $rows = db()->query(
-            'SELECT actor, target, action, outcome, created_at
+            'SELECT actor, target, action, outcome, ip, created_at
              FROM core.operator_audit
              ORDER BY id DESC
              LIMIT ' . LOG_ROWS
@@ -94,14 +94,15 @@ function logs_audit_card(): string
         return $html . '<p>No audit rows.</p></section>';
     }
     $html .= '<div class="scroller"><table><thead><tr>';
-    $html .= '<th>When</th><th>Actor</th><th>Action</th><th>Target</th><th>Outcome</th>';
+    $html .= '<th>When</th><th>Actor</th><th>Action</th><th>Outcome</th><th>Target</th><th>IP</th>';
     $html .= '</tr></thead><tbody>';
     foreach ($rows as $row) {
         $html .= '<tr><td>' . h(stamp((string) $row['created_at'])) . '</td>';
         $html .= '<td>' . h((string) $row['actor']) . '</td>';
         $html .= '<td>' . h((string) $row['action']) . '</td>';
+        $html .= '<td>' . h((string) $row['outcome']) . '</td>';
         $html .= '<td>' . h((string) $row['target']) . '</td>';
-        $html .= '<td>' . h((string) $row['outcome']) . '</td></tr>';
+        $html .= '<td>' . h($row['ip'] === null ? '' : (string) $row['ip']) . '</td></tr>';
     }
     $html .= '</tbody></table></div></section>';
     return $html;

@@ -31,10 +31,15 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         $hash = $row['password_hash'] ?? DUMMY_HASH;
         $ok = password_verify($password, $hash) && $row;
         if (!$ok) {
+            if (!$row) {
+                audit_denial(null, $username, $username, 'login', 'unknown_user');
+            } else {
+                audit_denial((int) $row['id'], $username, $username, 'login', 'bad_password');
+            }
             $error = 'Those credentials do not match.';
         } else {
             $uid = (int) $row['id'];
-            audit($uid, $username, $username, 'login');
+            audit($uid, $username, $username, 'login', 'ok', client_ip());
             session_regenerate_id(true);
             $_SESSION['user_id'] = $uid;
             $_SESSION['csrf'] = bin2hex(random_bytes(32));

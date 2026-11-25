@@ -38,6 +38,22 @@ function join_bind_address(): ?string
     return $bind;
 }
 
+function join_target(int $catalogId): string
+{
+    try {
+        $stmt = db()->prepare('SELECT game_name FROM core.catalog WHERE id = ?');
+        $stmt->bind_param('i', $catalogId);
+        $stmt->execute();
+        $game = $stmt->get_result()->fetch_assoc();
+        if ($game && ident_ok((string) $game['game_name'])) {
+            return (string) $game['game_name'];
+        }
+    } catch (Throwable $e) {
+        error_log($e->getMessage());
+    }
+    return (string) $catalogId;
+}
+
 if (($_SERVER['REQUEST_METHOD'] ?? '') !== 'POST') {
     http_response_code(405);
     header('Allow: POST');
@@ -54,13 +70,17 @@ $usernameOk = is_string($username) && preg_match('/^[A-Za-z0-9]{1,20}$/', $usern
 $passwordOk = is_string($password) && $password !== '' && strlen($password) <= 20;
 $catalogOk = is_string($catalogRaw) && preg_match('/^[1-9][0-9]{0,18}$/', $catalogRaw) === 1;
 if ($type !== 'application/x-www-form-urlencoded' || !$usernameOk || !$passwordOk || !$catalogOk) {
+    audit_denial(null, '-', '-', 'join', 'bad_request');
     join_text(400, 'bad request');
 }
 $catalogId = (int) $catalogRaw;
 if ((string) $catalogId !== $catalogRaw) {
+    audit_denial(null, '-', '-', 'join', 'bad_request');
     join_text(400, 'bad request');
 }
 
+$userId = null;
+$gameName = null;
 try {
     $db = db();
     $stmt = $db->prepare('SELECT id, password_hash FROM core.users WHERE username = ?');
@@ -70,16 +90,15 @@ try {
     $hash = $row['password_hash'] ?? DUMMY_HASH;
     $ok = password_verify($password, $hash) && $row;
     if (!$ok) {
+        $target = join_target($catalogId);
+        if (!$row) {
+            audit_denial(null, $username, $target, 'join', 'unknown_user');
+        } else {
+            audit_denial((int) $row['id'], $username, $target, 'join', 'bad_password');
+        }
         join_text(403, 'denied');
     }
     $userId = (int) $row['id'];
-
-    $stmt = $db->prepare('SELECT 1 FROM core.membership WHERE user_id = ? AND catalog_id = ?');
-    $stmt->bind_param('ii', $userId, $catalogId);
-    $stmt->execute();
-    if (!$stmt->get_result()->fetch_assoc()) {
-        join_text(403, 'denied');
-    }
 
     $stmt = $db->prepare(
         'SELECT game_name, database_name, state, opcode, published_port FROM core.catalog WHERE id = ?'
@@ -87,26 +106,42 @@ try {
     $stmt->bind_param('i', $catalogId);
     $stmt->execute();
     $game = $stmt->get_result()->fetch_assoc();
+    if (!$game) {
+        audit_denial($userId, $username, (string) $catalogId, 'join', 'no_game');
+        join_text(403, 'denied');
+    }
+    $gameName = (string) $game['game_name'];
+    $named = ident_ok($gameName) ? $gameName : (string) $catalogId;
+
+    $stmt = $db->prepare('SELECT 1 FROM core.membership WHERE user_id = ? AND catalog_id = ?');
+    $stmt->bind_param('ii', $userId, $catalogId);
+    $stmt->execute();
+    if (!$stmt->get_result()->fetch_assoc()) {
+        audit_denial($userId, $username, $named, 'join', 'not_a_member');
+        join_text(403, 'denied');
+    }
+
     $port = $game['published_port'] ?? null;
     $portN = $port === null ? 0 : (int) $port;
-    $ready = $game
-        && $game['state'] === 'ready'
+    $ready = $game['state'] === 'ready'
         && $game['opcode'] === null
         && $port !== null
         && $portN >= 1
         && $portN <= 65535;
     if (!$ready) {
+        audit_denial($userId, $username, $named, 'join', 'not_ready');
         join_text(403, 'denied');
     }
 
     $database = (string) $game['database_name'];
-    $gameName = (string) $game['game_name'];
     if (!database_name_ok($database) || !ident_ok($gameName)) {
         error_log('join catalog name refused');
+        audit_denial($userId, $username, $named, 'join', 'error');
         join_text(500, 'The panel cannot reach the database.');
     }
     $bind = join_bind_address();
     if ($bind === null) {
+        audit_denial($userId, $username, $named, 'join', 'error');
         join_text(500, 'The panel cannot reach the database.');
     }
 
@@ -143,7 +178,7 @@ try {
                 throw new RuntimeException('active player row was not updated');
             }
         }
-        audit($userId, $username, $gameName, 'join');
+        audit($userId, $username, $gameName, 'join', 'ok', client_ip());
         $db->commit();
     } catch (Throwable $e) {
         $db->rollback();
@@ -159,6 +194,14 @@ try {
 } catch (Throwable $e) {
     error_log($e->getMessage());
     if (!headers_sent()) {
+        $actor = is_string($username) && username_ok($username) ? $username : '-';
+        $target = '-';
+        if (is_string($gameName) && ident_ok($gameName)) {
+            $target = $gameName;
+        } elseif (isset($catalogId)) {
+            $target = (string) $catalogId;
+        }
+        audit_denial($userId, $actor, $target, 'join', 'error');
         join_text(500, 'The panel cannot reach the database.');
     }
 }
