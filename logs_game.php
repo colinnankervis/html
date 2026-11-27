@@ -213,7 +213,7 @@ function logs_host(string $database): string
     }
     $castes = logs_rows(
         $database,
-        'SELECT c.display_name, a.agent_name, c.caste_type, c.ordinal, c.think_hz,
+        'SELECT c.display_name, c.id, a.agent_name, c.caste_type, c.ordinal, c.think_hz,
                 w.worker_name, w.slot
          FROM __DB__.caste c
          JOIN __DB__.agent a ON a.id = c.agent_id
@@ -224,6 +224,7 @@ function logs_host(string $database): string
     if (is_array($castes)) {
         foreach ($castes as $i => $row) {
             $castes[$i]['caste'] = $row['display_name'] !== null ? (string) $row['display_name'] : '';
+            $castes[$i]['caste_id'] = (string) $row['id'];
             $castes[$i]['agent'] = $row['agent_name'] !== null && $row['agent_name'] !== ''
                 ? (string) $row['agent_name']
                 : '';
@@ -247,6 +248,7 @@ function logs_host(string $database): string
         . '<p class="meta">Castes</p>'
         . logs_table($castes, [
             'caste' => 'Caste',
+            'caste_id' => 'Caste id',
             'rate' => 'Rate',
             'agent' => 'Agent',
             'script' => 'Script',
