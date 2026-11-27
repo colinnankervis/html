@@ -103,6 +103,10 @@ function logs_target_label(?string $target, ?string $username, ?string $agentNam
         '10' => 'deer',
         '11' => 'meat',
         '20' => 'hall',
+        '30' => 'player',
+        '31' => 'dead-player',
+        '40' => 'unit',
+        '41' => 'dead-unit',
         default => '',
     };
     if ($label !== '' && preg_match('/^[0-9]+$/', $target) === 1) {
@@ -520,8 +524,8 @@ function logs_simulation(string $database): string
     $rows = logs_rows(
         $database,
         'SELECT l.sim_tick, l.generation, l.world_version, l.event_kind, l.actor_id, u.username,
-                a.agent_name, l.entity_id, l.action, l.target, l.target_kind, tu.username AS target_user,
-                ta.agent_name AS target_agent, l.outcome, l.created_at
+                a.agent_name, l.entity_id, l.resource_kind, l.action, l.target, l.target_kind,
+                tu.username AS target_user, ta.agent_name AS target_agent, l.outcome, l.created_at
          FROM __DB__.simulation_log l
          LEFT JOIN core.users u ON u.id = l.actor_id
          LEFT JOIN __DB__.agent a
@@ -544,6 +548,7 @@ function logs_simulation(string $database): string
                 $rows[$i]['who'] = (string) $row['actor_id'];
             }
             $rows[$i]['entity_id'] = logs_blank($row['entity_id']);
+            $rows[$i]['resource_kind'] = logs_blank($row['resource_kind']);
             $rows[$i]['target'] = logs_target_label(
                 $row['target'] === null ? null : (string) $row['target'],
                 $row['target_user'] === null ? null : (string) $row['target_user'],
@@ -563,6 +568,7 @@ function logs_simulation(string $database): string
         'world_version' => 'World',
         'who' => 'Actor',
         'entity_id' => 'Entity',
+        'resource_kind' => 'Resource',
         'action' => 'Action',
         'target' => 'Target',
         'event_kind' => 'Kind',
@@ -630,8 +636,9 @@ function logs_trace(string $database): string
     $rows = logs_rows(
         $database,
         'SELECT l.sim_tick, l.generation, l.world_version, l.event_kind, l.actor_id, u.username,
-                a.agent_name, l.entity_id, l.action, l.target, l.target_kind, tu.username AS target_user,
-                ta.agent_name AS target_agent, l.outcome, l.log_rank, l.created_at
+                a.agent_name, l.entity_id, l.resource_kind, l.action, l.target, l.target_kind,
+                tu.username AS target_user, ta.agent_name AS target_agent, l.outcome, l.log_rank,
+                l.created_at
          FROM __DB__.simulation_trace l
          LEFT JOIN core.users u ON u.id = l.actor_id
          LEFT JOIN __DB__.agent a
@@ -654,6 +661,7 @@ function logs_trace(string $database): string
                 $rows[$i]['who'] = (string) $row['actor_id'];
             }
             $rows[$i]['entity_id'] = logs_blank($row['entity_id']);
+            $rows[$i]['resource_kind'] = logs_blank($row['resource_kind']);
             $rows[$i]['target'] = logs_target_label(
                 $row['target'] === null ? null : (string) $row['target'],
                 $row['target_user'] === null ? null : (string) $row['target_user'],
@@ -674,6 +682,7 @@ function logs_trace(string $database): string
         'world_version' => 'World',
         'who' => 'Actor',
         'entity_id' => 'Entity',
+        'resource_kind' => 'Resource',
         'action' => 'Action',
         'target' => 'Target',
         'event_kind' => 'Kind',
