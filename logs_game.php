@@ -100,7 +100,7 @@ function logs_target_label(?string $target, ?string $username, ?string $agentNam
         return $agentName;
     }
     $label = match ($kind ?? '') {
-        '10' => 'deer',
+        '51' => 'deer',
         '11' => 'meat',
         '20' => 'hall',
         '30' => 'player',
@@ -515,7 +515,9 @@ function logs_communication(string $database): string
         'when' => 'When',
         'event_kind' => 'Kind',
         'who' => 'User',
+        'user_id' => 'User id',
         'agent' => 'Agent',
+        'agent_id' => 'Agent id',
         'reason' => 'Reason',
         'ip' => 'IP',
     ]);
