@@ -3,7 +3,6 @@ declare(strict_types=1);
 
 require __DIR__ . '/lib/app.php';
 require __DIR__ . '/lib/forum.php';
-require __DIR__ . '/lib/control.php';
 
 app_session();
 $me = require_user();
@@ -160,7 +159,7 @@ function teams_act(array $me, string $action): array
         }
         return $fail('The team change was not saved.', $id);
     }
-    return ['error' => '', 'notice' => $done . teams_reload($game), 'game' => $id];
+    return ['error' => '', 'notice' => $done, 'game' => $id];
 }
 
 function teams_name(string $raw): ?string
@@ -267,46 +266,6 @@ function teams_unsubscribe(array $game, int $teamId, int $loginType, int $loginI
     $gone = $stmt->affected_rows === 1;
     $stmt->close();
     return $gone;
-}
-
-function teams_clear_reload(int $catalogId): void
-{
-    $stmt = db()->prepare(
-        'UPDATE core.catalog SET opcode = NULL WHERE id = ? AND opcode = \'reload-teams\''
-    );
-    $stmt->bind_param('i', $catalogId);
-    $stmt->execute();
-    $stmt->close();
-}
-
-function teams_reload(array $game): string
-{
-    $fallback = ' The message process re-reads on SIGHUP.';
-    if ((string) $game['state'] !== 'ready') {
-        return $fallback;
-    }
-    $address = (string) ($game['address'] ?? '');
-    $port = (int) ($game['control_port'] ?? 0);
-    if ($address === '' || $port < 1) {
-        return $fallback;
-    }
-    $id = (int) $game['id'];
-    $stmt = db()->prepare(
-        'UPDATE core.catalog SET opcode = \'reload-teams\' WHERE id = ? AND opcode IS NULL AND state = \'ready\''
-    );
-    $stmt->bind_param('i', $id);
-    $stmt->execute();
-    $claimed = $stmt->affected_rows === 1;
-    $stmt->close();
-    if (!$claimed) {
-        return $fallback;
-    }
-    $result = control_finish($id, 'reload-teams', [], $address, $port);
-    if ($result['error'] !== '') {
-        teams_clear_reload($id);
-        return $fallback;
-    }
-    return ' Team tables will be re-read.';
 }
 
 function teams_games(array $me): array

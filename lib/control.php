@@ -174,7 +174,6 @@ function control_opcode(string $name): int
         'start-agent' => 10,
         'stop-agent' => 11,
         'restart-agent' => 12,
-        'reload-teams' => 13,
         default => 0,
     };
 }
