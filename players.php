@@ -102,7 +102,7 @@ if ($roster !== []) {
         }
         foreach ($byGame as $gameRows) {
             $inner .= '<section class="card"><h2>' . h((string) $gameRows[0]['game_name']) . '</h2>';
-            $inner .= '<p class="context">The username stays the account name. An empty display name clears that value. Team Map is off unless the box is checked. Default spawn is one world cell. Leave both boxes blank for no suggestion.</p>';
+            $inner .= '<p class="context">The username stays the account name. An empty display name clears that value. Map is off unless the box is checked. Default spawn is one world cell. Leave both boxes blank for no suggestion.</p>';
             foreach ($gameRows as $row) {
                 $suffix = (int) $row['catalog_id'] . '_' . (int) $row['user_id'];
                 $inner .= '<h2>' . h($row['username']) . '</h2>';
@@ -111,7 +111,7 @@ if ($roster !== []) {
                 $inner .= '<input type="hidden" name="catalog_id" value="' . (int) $row['catalog_id'] . '">';
                 $inner .= '<div class="field"><label for="display_' . $suffix . '">Display name</label>';
                 $inner .= '<input id="display_' . $suffix . '" name="display_name" maxlength="32" pattern="[A-Za-z][A-Za-z0-9_]{0,31}" value="' . h($row['display_name']) . '"></div>';
-                $inner .= '<div class="field"><label for="team_' . $suffix . '">Team Map</label>';
+                $inner .= '<div class="field"><label for="team_' . $suffix . '">Map</label>';
                 $inner .= '<input type="hidden" name="team_map" value="0">';
                 $inner .= '<input id="team_' . $suffix . '" type="checkbox" name="team_map" value="1"'
                     . ((int) $row['team_map'] === 1 ? ' checked' : '') . '></div>';
@@ -444,7 +444,7 @@ function players_save_profile(array $me): array
         return ['error' => 'Use a display name that starts with a letter, or leave it blank.', 'notice' => ''];
     }
     if ($team !== '0' && $team !== '1') {
-        return ['error' => 'Team Map is on or off.', 'notice' => ''];
+        return ['error' => 'Map is on or off.', 'notice' => ''];
     }
     $spawn = players_spawn_pair();
     if (!$spawn['ok']) {

@@ -101,7 +101,7 @@ if ($roster !== []) {
         }
         foreach ($byGame as $gameRows) {
             $inner .= '<section class="card"><h2>' . h((string) $gameRows[0]['game_name']) . '</h2>';
-            $inner .= '<p class="context">The recorded name is the key. The display name is what login sends. Changing it does not rename the key. Team Map is off unless the box is checked.</p>';
+            $inner .= '<p class="context">The recorded name is the key. The display name is what login sends. Changing it does not rename the key. Map is off unless the box is checked.</p>';
             foreach ($gameRows as $row) {
                 $suffix = (int) $row['catalog_id'] . '_' . (int) $row['agent_id'];
                 $inner .= '<h2>' . h($row['agent_name']) . '</h2>';
@@ -110,7 +110,7 @@ if ($roster !== []) {
                 $inner .= '<input type="hidden" name="agent_name" value="' . h($row['agent_name']) . '">';
                 $inner .= '<div class="field"><label for="agent_display_' . $suffix . '">Display name</label>';
                 $inner .= '<input id="agent_display_' . $suffix . '" name="display_name" required maxlength="32" pattern="[A-Za-z][A-Za-z0-9_]{0,31}" value="' . h($row['display_name']) . '"></div>';
-                $inner .= '<div class="field"><label for="agent_team_' . $suffix . '">Team Map</label>';
+                $inner .= '<div class="field"><label for="agent_team_' . $suffix . '">Map</label>';
                 $inner .= '<input type="hidden" name="team_map" value="0">';
                 $inner .= '<input id="agent_team_' . $suffix . '" type="checkbox" name="team_map" value="1"'
                     . ((int) $row['team_map'] === 1 ? ' checked' : '') . '></div>';
@@ -500,7 +500,7 @@ function agents_save_profile(array $me): array
     }
     $team = (string) ($_POST['team_map'] ?? '0');
     if ($team !== '0' && $team !== '1') {
-        return ['error' => 'Team Map is on or off.', 'notice' => ''];
+        return ['error' => 'Map is on or off.', 'notice' => ''];
     }
     $agentId = (int) $agent['id'];
     $flag = (int) $team;
