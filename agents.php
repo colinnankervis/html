@@ -101,7 +101,7 @@ if ($roster !== []) {
         }
         foreach ($byGame as $gameRows) {
             $inner .= '<section class="card"><h2>' . h((string) $gameRows[0]['game_name']) . '</h2>';
-            $inner .= '<p class="context">The recorded name is the key. The display name is what login sends. Changing it does not rename the key. Belief Map is off unless the box is checked.</p>';
+            $inner .= '<p class="context">The recorded name is the key. The display name is what login sends. Changing it does not rename the key. Team Map is off unless the box is checked.</p>';
             foreach ($gameRows as $row) {
                 $suffix = (int) $row['catalog_id'] . '_' . (int) $row['agent_id'];
                 $inner .= '<h2>' . h($row['agent_name']) . '</h2>';
@@ -110,10 +110,10 @@ if ($roster !== []) {
                 $inner .= '<input type="hidden" name="agent_name" value="' . h($row['agent_name']) . '">';
                 $inner .= '<div class="field"><label for="agent_display_' . $suffix . '">Display name</label>';
                 $inner .= '<input id="agent_display_' . $suffix . '" name="display_name" required maxlength="32" pattern="[A-Za-z][A-Za-z0-9_]{0,31}" value="' . h($row['display_name']) . '"></div>';
-                $inner .= '<div class="field"><label for="agent_belief_' . $suffix . '">Belief Map</label>';
-                $inner .= '<input type="hidden" name="belief_map" value="0">';
-                $inner .= '<input id="agent_belief_' . $suffix . '" type="checkbox" name="belief_map" value="1"'
-                    . ((int) $row['belief_map'] === 1 ? ' checked' : '') . '></div>';
+                $inner .= '<div class="field"><label for="agent_team_' . $suffix . '">Team Map</label>';
+                $inner .= '<input type="hidden" name="team_map" value="0">';
+                $inner .= '<input id="agent_team_' . $suffix . '" type="checkbox" name="team_map" value="1"'
+                    . ((int) $row['team_map'] === 1 ? ' checked' : '') . '></div>';
                 $inner .= '<button type="submit">Save</button></form>';
             }
             $inner .= '</section>';
@@ -413,7 +413,7 @@ function agents_profiles(array $roster): array
     foreach ($byDb as $database => $rows) {
         try {
             $listed = db()->query(
-                'SELECT agent_id, agent_name, belief_map FROM ' . forum_qual($database)
+                'SELECT agent_id, agent_name, team_map FROM ' . forum_qual($database)
                 . '.agent_profile'
             )->fetch_all(MYSQLI_ASSOC);
         } catch (mysqli_sql_exception $e) {
@@ -437,7 +437,7 @@ function agents_profiles(array $roster): array
                 'display_name' => $profile === null
                     ? (string) $row['agent_name']
                     : (string) $profile['agent_name'],
-                'belief_map' => $profile === null ? 0 : (int) ($profile['belief_map'] ?? 0),
+                'team_map' => $profile === null ? 0 : (int) ($profile['team_map'] ?? 0),
             ];
         }
     }
@@ -498,12 +498,12 @@ function agents_save_profile(array $me): array
     if (!ident_ok($display)) {
         return ['error' => 'Use a display name that starts with a letter.', 'notice' => ''];
     }
-    $belief = (string) ($_POST['belief_map'] ?? '0');
-    if ($belief !== '0' && $belief !== '1') {
-        return ['error' => 'Belief Map is on or off.', 'notice' => ''];
+    $team = (string) ($_POST['team_map'] ?? '0');
+    if ($team !== '0' && $team !== '1') {
+        return ['error' => 'Team Map is on or off.', 'notice' => ''];
     }
     $agentId = (int) $agent['id'];
-    $flag = (int) $belief;
+    $flag = (int) $team;
     $qual = forum_qual($database);
     $db = db();
     $db->begin_transaction();
@@ -514,12 +514,12 @@ function agents_save_profile(array $me): array
     $stmt->close();
     if ($existing) {
         $stmt = $db->prepare(
-            'UPDATE ' . $qual . '.agent_profile SET agent_name = ?, belief_map = ? WHERE agent_id = ?'
+            'UPDATE ' . $qual . '.agent_profile SET agent_name = ?, team_map = ? WHERE agent_id = ?'
         );
         $stmt->bind_param('sii', $display, $flag, $agentId);
     } else {
         $stmt = $db->prepare(
-            'INSERT INTO ' . $qual . '.agent_profile (agent_id, agent_name, belief_map) VALUES (?, ?, ?)'
+            'INSERT INTO ' . $qual . '.agent_profile (agent_id, agent_name, team_map) VALUES (?, ?, ?)'
         );
         $stmt->bind_param('isi', $agentId, $display, $flag);
     }
